@@ -656,11 +656,12 @@ class M2WSV2Protocol(WSV2Protocol):
             self._latest["smoking_fan_running"] = action == "on"
             return reply
 
-        # air_pump — same best-effort body shape as smoking_fan.
+        # air_pump — Studio's turnOnAirPump / turnOffAirPump send
+        # setAirPumpSpeed with ``{speed: 1000}`` / ``{speed: 0}`` (0-1000).
         if peripheral_type == "air_pump" and action in ("on", "off"):
             return await self.request(
                 M2_PATH_PERIPHERAL_AIR_PUMP, "POST",
-                data={"enable": action == "on"},
+                data={"speed": 1000 if action == "on" else 0},
             )
 
         raise NotImplementedError(

@@ -2744,7 +2744,7 @@ shown verbatim where they exist.
 | `/v1/project/peripheral/pallet` | GET | — | — | `{state:…}` — Studio's ``transformResult`` returns `e.state` |
 | `/v1/project/peripheral/fill-light` | GET | `?name=far\|near\|left\|right` | — | brightness blob (four-channel light) |
 | `/v1/project/peripheral/fill-light` | PUT | `?name=far\|near\|left\|right` | `{brightness:<n>}` | OK |
-| `/v1/project/peripheral/airPump-control` | POST | — | speed / control body | OK — Studio's ``setAirPumpSpeed`` |
+| `/v1/project/peripheral/airPump-control` | POST | — | `{speed: 0-1000}`; Studio's turnOnAirPump sends 1000, turnOffAirPump 0 | OK — Studio's ``setAirPumpSpeed`` |
 | `/v1/project/peripheral/smokeFan-control` | POST | — | `{speed: 1000}` on, `{speed: 0}` off | OK — Studio's ``setSmokeFanSpeed`` (its turnOnExhaustFan / turnOffExhaustFan); no state is read back |
 | `/v1/platform/wifi/info` | (push event) | — | — | REPORT every few seconds (seen on an M2 on firmware 40.141.012): `{rssiDbm, ssid, channel, freq, …}`. Studio does not read it |
 

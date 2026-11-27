@@ -88,6 +88,13 @@ async def test_the_exhaust_fan_as_studio_switches_it(action: str, speed: int, ru
     assert m2._latest["smoking_fan_running"] is running
 
 
+@pytest.mark.parametrize(("action", "speed"), [("on", 1000), ("off", 0)])
+async def test_the_air_pump_as_studio_switches_it(action: str, speed: int) -> None:
+    m2 = _M2()
+    await m2.set_peripheral("air_pump", action=action)
+    assert m2.sent == [("POST", "/v1/project/peripheral/airPump-control", {"speed": speed})]
+
+
 async def test_the_settings_are_read_with_studios_keys() -> None:
     m2 = _M2()
     m2.replies["/v1/platform/device/config"] = {"smokeFanTimeout": 30}
