@@ -114,6 +114,12 @@
   },
   "entity": {
     "sensor": {
+      "tool_slot_b": {
+        "name": "Werkzeug in Platz B"
+      },
+      "tool_slot_a": {
+        "name": "Werkzeug in Platz A"
+      },
       "accessory_ductfanv3_post_run": {
         "name": "Zeit, die der Inline-Lüfter weiterläuft"
       },
@@ -887,6 +893,9 @@
       }
     },
     "binary_sensor": {
+      "material_loaded": {
+        "name": "Material eingelegt"
+      },
       "cover_open": {
         "name": "Deckel"
       },

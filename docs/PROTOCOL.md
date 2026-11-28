@@ -36,6 +36,7 @@ USB, `needConnectAlive: false`, no heartbeat).
 | `s1` | `S1` | S1 | bidirectional WebSocket G-code RPC + HTTP fallback | 8081 (WS), 8080 (HTTP) |
 | `d_series` | `V1` (variant) | D1, D1 Pro, D1 Pro 2.0 | HTTP write + read-only status-push WebSocket | 8080 (HTTP), 8081 (WS) |
 | `rest` | `V1` | F1, F1 Ultra, F1 Ultra V2 (GS003), F1 Lite (GS005), F2 (GS006), F2 Ultra (GS004-CLASS-4), F2 Ultra Single (GS007-CLASS-4), F2 Ultra UV (GS009-CLASS-4), M1, M1 Ultra, MetalFab (HJ003), P1, P2, P2S, P3, Apparel Printer (DT001), Apparel Printer Plus (DT003) — V1-firmware path | HTTP REST (JSON) | 8080 (main), 8087 (firmware), 8329 (camera) |
+| `ucp` | `UCP` | C1 (DQ003, cutting plotter with a print head) — see [UCP protocol](#ucp-protocol-c1-dq003) | Connect-RPC (JSON) over HTTPS; unary calls and server streams | 23333 (https) |
 | `ws_v2` | `V2` | V2-firmware line — see [WS-V2 firmware activation thresholds](#ws-v2-firmware-activation-thresholds) below; includes Retail Marker (GS008), F2 Ultra UV Class 1 (GS009-CLASS-1), and M2 (JS002, multi-tool laser + inkjet — see [M2 protocol](#m2-protocol)) all added in Studio v1.7.23; O1 Omni (DT002, UV / DTG printer — see [O1 Omni protocol](#o1-omni-protocol-dt002)); X1 (JS001, see [X1 protocol](#x1-protocol-js001)) | TLS WebSocket request/response API + push events; three concurrent channels (`function=instruction` / `file_stream` / `media_stream`) | 28900 (wss); M2 additionally serves a live camera stream on 8089 |
 
 V1- and V2-firmware lines for the same hardware coexist. Studio's
@@ -3305,6 +3306,89 @@ Studio's X1 extension also handles `/v1/project/peripheral/air-nozzle`,
 move / go-home / measure / leveling / calibration notices and
 `/v1/project/event/firebox-spray`.
 
+
+---
+
+## UCP protocol (C1, DQ003)
+
+The xTool C1 (Studio `deviceCode` `DQ003`, `machineType` `CUTTER`,
+extension `xcs-ext-dq003`) speaks neither V1 nor V2. Studio's
+`ext.json` lists protocol `UCP` with channel `connect-rpc` on port
+23333, `secure: true` and a token exchange. It is
+[Connect-RPC](https://connectrpc.com/docs/protocol) with JSON bodies
+over HTTPS (self-signed certificate): `POST /ucp.v1.<Service>/<Method>`,
+headers `Content-Type: application/json` and
+`Connect-Protocol-Version: 1`. Server streams use
+`application/connect+json` and the 5-byte Connect envelope (flags,
+length) around each JSON message; flag `0x02` ends the stream.
+Everything here was checked on a C1 with firmware V0.11.2
+(`/sys/version@1`: `auto-process:V0.11.2+kernel:V01.00.36+schemas:V0.11.1`).
+
+The C1 answers no UDP discovery (V1 or V2) and has no other port open
+but 2222 (SSH).
+
+### Identity and pairing
+
+- `DeviceService/ListDevices` `{limit, offset}` needs no token:
+  `{devices: [{id, name, capability: {device: {id, deviceCode, sn,
+  deviceName}}}]}`. `id` is the device id the other calls take.
+- `PairingService/Pair` `{token, client_info}` (Studio sends
+  `client_info: "xToolStudio"` and its stored token, if any) answers
+  `authState`:
+  - `AUTH_STATE_TOKEN_AUTHORIZED` with a permanent `token` and a
+    `sessionToken`: with a stored token this needs no button.
+  - `AUTH_STATE_WAITING_BUTTON_CONFIRM`: the C1 waits for its button.
+    The server stream `PairingService/WatchPairing` (body `{}`, header
+    `x-pair-client`) then sends `WAITING_BUTTON_CONFIRM` and ends with
+    `AUTH_STATE_TOKEN_AUTHORIZED` (the tokens), `AUTH_STATE_TIMEOUT`
+    (15 s after the request) or `AUTH_STATE_DENIED`.
+- Every other call carries `Authorization: Bearer <sessionToken>`;
+  without it the C1 answers HTTP 401 `{code: "unauthenticated",
+  message: "missing authorization header"}`. Studio notes that the
+  session expires (403 `permission_denied`, "7-day limit?") and pairs
+  again silently with the permanent token.
+
+### Readings: capabilities
+
+`DeviceService/GetDeviceCapability` lists 55 capabilities, each with its
+operations. They are called with `OrchestratorService/InvokeSync`
+`{deviceId, capabilityId, operation, params: {}, sync: true}`, which
+answers `{jobId, state: "SUCCEEDED", result}`. The ones read here, as
+Studio's C1 extension reads them:
+
+| Capability | Operation | Result |
+|---|---|---|
+| `/sys/device/status/main@1` | `Get` | `mode`, `sub_mode`, `material_loaded`, `progress` (0-1), `process_type` (`print`, …), `job_id`, `pause_reason`, `error_*` |
+| `/sys/device/summary/main@1` | `Get` | `firmware.package_version`, `identity`, `ink_status.remaining.{c,m,y,k}.{ml,pct}`, `work_heads.slot_{a,b}.type`, `working_statistics` (`job_count`, `working_time_seconds`, `standby_time_seconds`, `last_work_duration_seconds`), `machine_state`, `configs`, `calibration` |
+| `/dev/sensor/lid/main@1` | `GetState` | `{closed, timestamp}` |
+| `/core/device/toolhead@1` | `GetStatus` | `slots: [{slot_id: "A", category: "inkjet", type: 1, type_name: "inkjet", installed}, {slot_id: "B", category: "blade", type: 21, type_name: "fine_cut_knife", installed}]` |
+| `/dev/net/wlan/main@1` | `GetStatus` | `ssid`, `bssid`, `channel`, `frequency_mhz`, `signal` (dBm), `ip_address` |
+
+`mode` as Studio shows it: `idle` and `sleep` idle, `job_ready` ready
+to start, `working` processing, `running` processing when `sub_mode` is
+`processing` and preparing otherwise, `paused` paused. `sub_mode` also
+tells the material: `unloaded`, `loaded`, … Studio reads the job's
+progress from `/core/fabrication/cutting@1 GetProgress` and
+`/core/fabrication/inkjet_processor@1 GetProgress` too.
+
+### Events
+
+`EventService/SubscribeEvents` (server stream, filters such as
+`deviceIds`, `topics`, `replayLastN`) sends one event per message, with
+`topic` and, for device traits, `trait.payload`:
+
+| Topic | Payload |
+|---|---|
+| `device.status@1.snapshot` | the status as `Get` reads it |
+| `device.status@1.mode_changed` | `current_mode`, `current_sub_mode`, `previous_mode`, `previous_sub_mode`, `reason` |
+| `sensor.lid@1.LidClosed` | `{closed: true, instance}` |
+| `input.button@1.Pressed` | `{type: "short"}` |
+| `capability.operation.completed` | every capability call, with its input and output (base64 JSON) |
+| `system.session@1.Heartbeat` | every few seconds |
+
+While the C1 waited for the button, its mode was `idle` /
+`net_connect_waiting`; the press sent `input.button@1.Pressed` and a
+mode change to `idle` / `unloaded` (`reason: net_connect_key`).
 
 ---
 

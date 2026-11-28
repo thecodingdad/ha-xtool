@@ -1,0 +1,310 @@
+"""xTool C1 (DQ003): checked against what a real C1 answered (``c1_capture``).
+
+The C1 speaks UCP, Studio's Connect-RPC protocol: identity without a
+token, pairing with its button, readings through capabilities, and an
+event stream.
+"""
+
+from __future__ import annotations
+
+from collections.abc import AsyncIterator
+from typing import Any
+from unittest.mock import AsyncMock, patch
+
+import pytest
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers import entity_registry as er
+from pytest_homeassistant_custom_component.common import MockConfigEntry
+
+from custom_components.xtool.const import DOMAIN, XtoolStatus
+from custom_components.xtool.discovery import DiscoveredDevice, identify_host
+from custom_components.xtool.protocols import DEVICE_MODELS, detect_models, validate_connection
+from custom_components.xtool.protocols.base import ConnectionInfo, PairingRequired, XtoolDeviceState
+from custom_components.xtool.protocols.ucp.protocol import (
+    UCP_INVOKE,
+    UCP_PAIR,
+    UCP_WATCH_PAIRING,
+    UcpProtocol,
+    ucp_status,
+)
+
+from .c1_capture import (
+    BUTTON_EVENT,
+    FIRMWARE,
+    HOST,
+    LID_CLOSED_EVENT,
+    LIST_DEVICES,
+    MODE_CHANGED_EVENT,
+    PAIR_AUTHORIZED,
+    PAIR_WAITING,
+    SERIAL,
+    STATUS_SNAPSHOT_EVENT,
+    TOKEN,
+    WATCH_TIMEOUT,
+    WATCH_WAITING,
+    FakeC1,
+)
+
+C1 = DEVICE_MODELS["C1_UCP"]
+
+EXPECTED_ENTITIES = {
+    ("binary_sensor", "cover_open"),
+    ("binary_sensor", "material_loaded"),
+    ("event", "button"),
+    ("sensor", "inkjet_ink_c"),
+    ("sensor", "inkjet_ink_k"),
+    ("sensor", "inkjet_ink_m"),
+    ("sensor", "inkjet_ink_y"),
+    ("sensor", "last_job_time"),
+    ("sensor", "session_count"),
+    ("sensor", "standby_seconds"),
+    ("sensor", "status"),
+    ("sensor", "task_progress"),
+    ("sensor", "tool_slot_a"),
+    ("sensor", "tool_slot_b"),
+    ("sensor", "wifi_signal"),
+    ("sensor", "working_seconds"),
+    ("update", "firmware_update"),
+}
+
+EXPECTED_STATES = {
+    "sensor.status": "sleeping",
+    "sensor.task_progress": "100.0",
+    "sensor.inkjet_ink_c": "100",
+    "sensor.inkjet_ink_m": "100",
+    "sensor.inkjet_ink_y": "100",
+    "sensor.inkjet_ink_k": "99",
+    "sensor.tool_slot_a": "inkjet",
+    "sensor.tool_slot_b": "fine_cut_knife",
+    "sensor.session_count": "5",
+    "sensor.last_job_time": "34",
+    "sensor.wifi_signal": "-61",
+    "binary_sensor.cover_open": "off",
+    "binary_sensor.material_loaded": "off",
+}
+
+
+def entity_id(short: str) -> str:
+    domain, key = short.split(".", 1)
+    return f"{domain}.xtool_c1_{SERIAL.lower()}_{key}"
+
+
+def _c1(pair_replies: list[dict[str, Any]], watch_events: list[dict[str, Any]] = ()) -> type[FakeC1]:
+    """A FakeC1 class whose Pair and WatchPairing answer as given."""
+
+    class _C1(FakeC1):
+        def __init__(self, host: str, *args: Any, **kwargs: Any) -> None:
+            super().__init__(host, *args, **kwargs)
+            self.pair_replies = list(pair_replies)
+            self.watch_events = list(watch_events)
+
+    return _C1
+
+
+async def _connected() -> FakeC1:
+    protocol = FakeC1(HOST)
+    protocol.pairing_token = TOKEN
+    await protocol.connect()
+    return protocol
+
+
+@pytest.fixture
+async def c1(hass: HomeAssistant) -> AsyncIterator[tuple[MockConfigEntry, FakeC1]]:
+    """The integration set up against the captured C1."""
+    entry = MockConfigEntry(
+        domain=DOMAIN, unique_id=SERIAL, title="xTool C1",
+        data={
+            "host": HOST, "serial_number": SERIAL, "device_name": "xTool C1",
+            "firmware_version": FIRMWARE, "laser_power_watts": 0,
+            "model_key": "C1_UCP", "pairing_token": TOKEN,
+        },
+    )
+    entry.add_to_hass(hass)
+    with patch.object(C1, "protocol_class", FakeC1):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+        yield entry, entry.runtime_data.protocol
+        await hass.config_entries.async_unload(entry.entry_id)
+        await hass.async_block_till_done()
+
+
+# --- Identity and setup ---------------------------------------------------
+
+
+def test_found_by_its_device_code() -> None:
+    assert detect_models("DQ003") == [C1]
+
+
+async def test_the_ucp_port_identifies_it() -> None:
+    """No UDP reply: ListDevices on port 23333 names it, as Studio's probe does."""
+    with (
+        patch("custom_components.xtool.discovery._probe_v1", AsyncMock(return_value=[])),
+        patch("custom_components.xtool.discovery._probe_v2", AsyncMock(return_value=[])),
+        patch.object(UcpProtocol, "_post", AsyncMock(return_value=(200, LIST_DEVICES))),
+    ):
+        found = await identify_host(HOST)
+    assert (found.name, found.device_code, found.protocol_version, found.serial_number) == (
+        "xTool C1", "DQ003", "UCP", SERIAL,
+    )
+
+
+def _found_c1(name: str = "Plotter") -> DiscoveredDevice:
+    # Renamed on the device: the device code still names the model
+    return DiscoveredDevice(ip=HOST, name=name, version="", protocol_version="UCP",
+                            serial_number=SERIAL, device_code="DQ003")
+
+
+async def test_setup_asks_for_the_button() -> None:
+    with (
+        patch("custom_components.xtool.protocols.identify_host", AsyncMock(return_value=_found_c1())),
+        patch.object(C1, "protocol_class", _c1([PAIR_WAITING])),
+    ):
+        assert await validate_connection(HOST) == "pairing_required"
+
+
+async def test_pairing_with_the_button() -> None:
+    """Pair waits for the button; WatchPairing brings the tokens."""
+    with (
+        patch("custom_components.xtool.protocols.identify_host", AsyncMock(return_value=_found_c1())),
+        patch.object(C1, "protocol_class", _c1([PAIR_WAITING], [WATCH_WAITING, PAIR_AUTHORIZED])),
+    ):
+        info = await validate_connection(HOST, pairing_timeout=5)
+    assert isinstance(info, ConnectionInfo)
+    assert (info.model_id, info.protocol_version, info.serial_number, info.firmware_version, info.pairing_token) == (
+        "C1", "UCP", SERIAL, FIRMWARE, TOKEN,
+    )
+
+
+async def test_no_button_press_in_time() -> None:
+    with (
+        patch("custom_components.xtool.protocols.identify_host", AsyncMock(return_value=_found_c1())),
+        patch.object(C1, "protocol_class", _c1([PAIR_WAITING], [WATCH_WAITING, WATCH_TIMEOUT])),
+    ):
+        assert await validate_connection(HOST, pairing_timeout=5) == "pairing_timeout"
+
+
+async def test_a_stored_token_pairs_without_the_button() -> None:
+    protocol = await _connected()
+    pair = next(body for path, body in protocol.sent if path == UCP_PAIR)
+    assert pair == {"client_info": "HomeAssistant", "token": TOKEN}
+    assert not any(path == UCP_WATCH_PAIRING for path, _ in protocol.sent)
+    await protocol.disconnect()
+
+
+async def test_a_new_permanent_token_is_stored() -> None:
+    stored: list[str] = []
+    protocol = FakeC1(HOST)
+    protocol.on_pairing_token = stored.append
+    protocol.pair_replies = [PAIR_WAITING]
+    protocol.watch_events = [PAIR_AUTHORIZED]
+    await protocol.pair(5)
+    assert stored == [TOKEN]
+    await protocol.disconnect()
+
+
+async def test_an_expired_session_pairs_again_silently() -> None:
+    """401 on a call: Pair with the stored token, then the call again."""
+    protocol = await _connected()
+    protocol.sent.clear()
+    protocol.refuse_session = 1
+    state = XtoolDeviceState()
+    await protocol.poll_state(state)
+    assert [path for path, _ in protocol.sent[:3]] == [UCP_INVOKE, UCP_PAIR, UCP_INVOKE]
+    assert state.status == XtoolStatus.SLEEPING
+    await protocol.disconnect()
+
+
+async def test_a_forgotten_client_needs_the_button_again() -> None:
+    protocol = FakeC1(HOST)
+    protocol.pairing_token = TOKEN
+    protocol.pair_replies = [PAIR_WAITING]
+    with pytest.raises(PairingRequired):
+        await protocol.connect()
+    await protocol.disconnect()
+
+
+# --- Readings ---------------------------------------------------------------
+
+
+async def test_the_poll_reads_every_value() -> None:
+    protocol = await _connected()
+    state = XtoolDeviceState()
+    await protocol.poll_state(state)
+    assert (state.status, state.task_progress) == (XtoolStatus.SLEEPING, 100.0)
+    assert (state.cover_open, state.material_loaded) == (False, False)
+    assert (state.inkjet_ink_c, state.inkjet_ink_m, state.inkjet_ink_y, state.inkjet_ink_k) == (100, 100, 100, 99)
+    assert (state.tool_slot_a, state.tool_slot_b) == ("inkjet", "fine_cut_knife")
+    assert (state.session_count, state.working_seconds, state.standby_seconds, state.last_job_time_seconds) == (
+        5, 279, 192405, 34,
+    )
+    assert state.wifi_signal == -61
+    await protocol.disconnect()
+
+
+async def test_the_slow_reads_run_every_sixth_poll() -> None:
+    protocol = await _connected()
+    protocol.sent.clear()
+    for _ in range(6):
+        await protocol.poll_state(XtoolDeviceState())
+    read = [body["capabilityId"] for path, body in protocol.sent if path == UCP_INVOKE]
+    assert read.count("/sys/device/status/main@1") == 6
+    assert read.count("/sys/device/summary/main@1") == 1
+    await protocol.disconnect()
+
+
+@pytest.mark.parametrize(("mode", "sub_mode", "status"), [
+    ("idle", "unloaded", XtoolStatus.IDLE),
+    ("sleep", "", XtoolStatus.SLEEPING),
+    ("job_ready", "loaded", XtoolStatus.PROCESSING_READY),
+    ("working", "", XtoolStatus.PROCESSING),
+    ("running", "processing", XtoolStatus.PROCESSING),
+    ("running", "scanning", XtoolStatus.MEASURING),
+    ("paused", "", XtoolStatus.PAUSED),
+    ("something_new", "", XtoolStatus.UNKNOWN),
+])
+def test_statuses_as_studio_shows_them(mode: str, sub_mode: str, status: XtoolStatus) -> None:
+    assert ucp_status(mode, sub_mode) == status
+
+
+def test_events_show_at_once() -> None:
+    protocol = FakeC1(HOST)
+    for event in (STATUS_SNAPSHOT_EVENT, MODE_CHANGED_EVENT, LID_CLOSED_EVENT, BUTTON_EVENT):
+        assert protocol.dispatch_event(event)
+    state = XtoolDeviceState()
+    protocol.apply_latest_to_state(state)
+    assert (state.status, state.material_loaded, state.cover_open) == (XtoolStatus.IDLE, False, False)
+    assert protocol.pending_button_events == ["short_press"]
+
+
+# --- Home Assistant ---------------------------------------------------------
+
+
+async def test_the_c1_creates_its_entities(hass: HomeAssistant, c1) -> None:
+    entry, _ = c1
+    created = {
+        (e.domain, e.unique_id.removeprefix(f"{SERIAL}_"))
+        for e in er.async_entries_for_config_entry(er.async_get(hass), entry.entry_id)
+    }
+    assert created == EXPECTED_ENTITIES
+
+
+async def test_the_entities_show_what_the_c1_reports(hass: HomeAssistant, c1) -> None:
+    shown = {short: hass.states.get(entity_id(short)) for short in EXPECTED_STATES}
+    assert {short: s.state if s else None for short, s in shown.items()} == EXPECTED_STATES
+
+
+async def test_a_button_press_fires_the_button_event(hass: HomeAssistant, c1) -> None:
+    _, protocol = c1
+    protocol.dispatch_event(BUTTON_EVENT)
+    protocol.on_push()
+    await hass.async_block_till_done()
+    assert hass.states.get(entity_id("event.button")).attributes["event_type"] == "short_press"
+
+
+async def test_a_forgotten_client_starts_reauth(hass: HomeAssistant, c1) -> None:
+    entry, protocol = c1
+    await protocol.disconnect()
+    protocol.pair_replies = [PAIR_WAITING]
+    await entry.runtime_data.async_refresh()
+    await hass.async_block_till_done()
+    assert any(flow["context"]["source"] == "reauth" for flow in hass.config_entries.flow.async_progress_by_handler(DOMAIN))
