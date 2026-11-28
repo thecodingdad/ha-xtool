@@ -51,6 +51,11 @@ _LOGGER = logging.getLogger(__name__)
 UCP_PORT = 23333
 UCP_CLIENT_INFO = "HomeAssistant"
 UCP_TIMEOUT = 10.0
+# The event stream sends a heartbeat every 4 s. A stream can fall silent
+# without closing (seen on the C1 while another session paired): after
+# this long without a message it is opened again.
+UCP_EVENT_SILENCE = 30.0
+UCP_EVENT_RETRY = 5.0
 
 UCP_LIST_DEVICES = "/ucp.v1.DeviceService/ListDevices"
 UCP_PAIR = "/ucp.v1.PairingService/Pair"
@@ -538,21 +543,27 @@ class UcpProtocol(XtoolProtocol):
             )
 
     async def _run_events(self) -> None:
-        """Follow the event stream while connected; reconnect after 5 s."""
+        """Follow the event stream while connected; open it again when it ends or falls silent."""
         while self._connected:
             try:
-                async for event in self._stream(
-                    UCP_SUBSCRIBE, {"deviceIds": [self._device_id]},
-                    {"Connect-Protocol-Version": "1", "Authorization": "Bearer " + self._session_token},
-                    None,
-                ):
-                    if self.dispatch_event(event) and self.on_push is not None:
-                        self.on_push()
+                await self._follow_events()
             except asyncio.CancelledError:
                 raise
             except Exception as err:  # noqa: BLE001
-                _LOGGER.debug("UCP %s event stream ended: %s", self.host, err)
-            await asyncio.sleep(5)
+                _LOGGER.debug("UCP %s event stream ended: %r", self.host, err)
+            await asyncio.sleep(UCP_EVENT_RETRY)
+
+    async def _follow_events(self) -> None:
+        loop = asyncio.get_running_loop()
+        async with asyncio.timeout(UCP_EVENT_SILENCE) as silence:
+            async for event in self._stream(
+                UCP_SUBSCRIBE, {"deviceIds": [self._device_id]},
+                {"Connect-Protocol-Version": "1", "Authorization": "Bearer " + self._session_token},
+                None,
+            ):
+                silence.reschedule(loop.time() + UCP_EVENT_SILENCE)
+                if self.dispatch_event(event) and self.on_push is not None:
+                    self.on_push()
 
     def dispatch_event(self, message: dict[str, Any]) -> bool:
         """Apply one event; True when it changed something to show."""
