@@ -24,6 +24,7 @@ HOST = "192.0.2.91"
 class _Laser:
     """Answers whichever protocol the integration picked."""
 
+    PAIRING = False
     picked: list[str] = []
 
     def __init__(self, host: str) -> None:

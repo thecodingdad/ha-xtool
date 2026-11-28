@@ -550,6 +550,13 @@ class XtoolDeviceState:
     inkjet_sn: str = ""
     inkjet_version: str = ""
     inkjet_toner_sn: str = ""
+    # Cutting plotters (C1): material loaded, and the tool in each slot
+    # (Studio's type names, e.g. ``inkjet``, ``fine_cut_knife``)
+    material_loaded: bool | None = None
+    tool_slot_a: str | None = None
+    tool_slot_b: str | None = None
+    # The C1's error code while it is in its ``error`` mode, else ``none``
+    error_code: str | None = None
     inkjet_calibrated: bool | None = None
     machine_lock: bool | None = None
 
@@ -698,8 +705,25 @@ class FirmwareUpdateInfo:
 # --- Abstract protocol base --------------------------------------------------
 
 
+class PairingRequired(ConnectionError):
+    """The device wants a button press before it accepts this client."""
+
+
+class PairingFailed(ConnectionError):
+    """Pairing ended without a token: ``reason`` is ``timeout`` or ``blocked``."""
+
+    def __init__(self, reason: str) -> None:
+        super().__init__(f"pairing failed: {reason}")
+        self.reason = reason
+
+
 class XtoolProtocol(ABC):
     """Abstract base class for xTool device communication protocols."""
+
+    # Pairs with a button press on the device: has ``pairing_token``,
+    # ``on_pairing_token`` and ``pair(timeout)``, and raises
+    # PairingRequired / PairingFailed.
+    PAIRING = False
 
     def __init__(self, host: str) -> None:
         self.host = host
