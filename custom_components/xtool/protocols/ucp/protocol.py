@@ -18,7 +18,9 @@ Studio's ``UcpDeviceConnection`` (shell) and the C1 extension
   ``{deviceId, capabilityId, operation, params, sync}`` answers
   ``{state: SUCCEEDED, result}``.
 - ``EventService/SubscribeEvents`` streams events: status modes, the
-  lid, button presses.
+  lid, button presses, changed settings.
+- ``JobServiceV2`` lists the jobs (newest first) and pauses, resumes and
+  cancels one by its id, as Studio does for a job it did not start.
 """
 
 from __future__ import annotations
@@ -55,6 +57,12 @@ UCP_PAIR = "/ucp.v1.PairingService/Pair"
 UCP_WATCH_PAIRING = "/ucp.v1.PairingService/WatchPairing"
 UCP_INVOKE = "/ucp.v1.OrchestratorService/InvokeSync"
 UCP_SUBSCRIBE = "/ucp.v1.EventService/SubscribeEvents"
+UCP_LIST_JOBS = "/ucp.v1.JobServiceV2/ListJobs"
+UCP_JOB_CONTROL = {
+    "pause": "/ucp.v1.JobServiceV2/PauseJob",
+    "resume": "/ucp.v1.JobServiceV2/ResumeJob",
+    "cancel": "/ucp.v1.JobServiceV2/CancelJob",
+}
 
 AUTH_AUTHORIZED = "AUTH_STATE_TOKEN_AUTHORIZED"
 AUTH_WAITING_BUTTON = "AUTH_STATE_WAITING_BUTTON_CONFIRM"
@@ -67,10 +75,28 @@ CAP_SUMMARY = "/sys/device/summary/main@1"
 CAP_LID = "/dev/sensor/lid/main@1"
 CAP_TOOLHEAD = "/core/device/toolhead@1"
 CAP_WLAN = "/dev/net/wlan/main@1"
+CAP_PREFERENCES = "/sys/preferences/main@1"
 
 # Status, lid and the job's progress every poll; the summary (ink,
-# statistics, firmware), the tools and Wi-Fi every sixth
+# statistics, firmware), the tools, Wi-Fi and the settings every sixth
 SLOW_POLL_EVERY = 6
+
+# The settings Studio's C1 extension shows, by the device's key: scan
+# precision and automatic feed (device settings), the print head's
+# maintenance before and after printing and on a schedule (ink
+# maintenance page)
+PREFERENCES = (
+    "cis_dpi", "auto_feed",
+    "ink_pre_print_enabled", "ink_post_print_enabled", "ink_scheduled_enabled",
+)
+
+# JobServiceV2's job states. A job waits (queued) until it starts, the
+# C1's button starts it when ``auto_start`` is off.
+_JOB_ACTIVE = ("JOB_QUEUED", "JOB_RUNNING", "JOB_PAUSED")
+_JOB_ENDED = {"JOB_SUCCEEDED": "finished", "JOB_CANCELED": "cancelled", "JOB_FAILED": "failed"}
+# The states a job can be paused, resumed and cancelled in; in any other,
+# the C1 refuses (``failed_precondition``, JOB_INVALID_STATE_TRANSITION)
+_JOB_CONTROL_FROM = {"pause": ("JOB_RUNNING",), "resume": ("JOB_PAUSED",), "cancel": _JOB_ACTIVE}
 
 # Studio's C1 status (``cI``): sleep and idle are Idle in Studio, job_ready
 # is ready to start, working runs a job, running with sub mode
@@ -84,8 +110,12 @@ _MODES: dict[str, XtoolStatus] = {
     "paused": XtoolStatus.PAUSED,
 }
 
-# Button press types of ``input.button@1.Pressed`` and the event types
-_BUTTON_EVENTS = {"short": "short_press", "long": "long_press", "double": "double_press"}
+# The button's events and the event types they show as: a short press
+# is ``Pressed`` with ``type: short``, a double click its own event
+_BUTTON_EVENTS = {
+    "input.button@1.Pressed": "short_press",
+    "input.button@1.DoubleClicked": "double_press",
+}
 
 
 def ucp_status(mode: Any, sub_mode: Any) -> XtoolStatus:
@@ -144,8 +174,15 @@ class UcpProtocol(XtoolProtocol):
         self._latest: dict[str, Any] = {}
         self._poll_counter = 0
         self._events_task: asyncio.Task[None] | None = None
-        # Button presses from the event stream, until the coordinator takes them
+        # Button presses from the event stream and job changes, until the
+        # coordinator takes them
         self.pending_button_events: list[str] = []
+        self.pending_job_events: list[str] = []
+        # The newest job's (id, state) at the last look; None before the first
+        self._job: tuple[str, str] | None = None
+        self._job_task: asyncio.Task[None] | None = None
+        # One look at a time, so an older reply never follows a newer one
+        self._job_lock = asyncio.Lock()
         # Called after an event changed ``_latest``
         self.on_push: Callable[[], None] | None = None
         self._model: Any = None
@@ -311,11 +348,12 @@ class UcpProtocol(XtoolProtocol):
 
     async def disconnect(self) -> None:
         self._connected = False
-        task, self._events_task = self._events_task, None
-        if task is not None and not task.done():
-            task.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
-                await task
+        for task in (self._events_task, self._job_task):
+            if task is not None and not task.done():
+                task.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await task
+        self._events_task = self._job_task = None
         if self._session is not None and not self._session.closed:
             await self._session.close()
         self._session = None
@@ -350,6 +388,8 @@ class UcpProtocol(XtoolProtocol):
             self._latest["cover_open"] = not lid["closed"]
         if self._poll_counter % SLOW_POLL_EVERY == 0:
             await self._poll_slow()
+        if self._job is None or self._job[1] in _JOB_ACTIVE or self._busy():
+            await self._look_at_jobs()
         self._poll_counter += 1
         self.apply_latest_to_state(state)
 
@@ -361,17 +401,95 @@ class UcpProtocol(XtoolProtocol):
             wlan = await self.invoke(CAP_WLAN, "GetStatus")
             if isinstance(wlan.get("signal"), int):
                 self._latest["wifi_signal"] = wlan["signal"]
+        with contextlib.suppress(UcpError):
+            self._apply_preferences(await self.invoke(CAP_PREFERENCES, "Get"))
+
+    def _busy(self) -> bool:
+        return self._latest.get("mode") not in (None, "idle", "sleep")
 
     def _apply_status(self, status: dict[str, Any]) -> None:
-        """``device.status@1``: mode, sub mode, material, the job's progress."""
+        """``device.status@1``: mode, sub mode, material, the job's progress, an error."""
         if "mode" in status:
-            self._latest["status"] = ucp_status(status.get("mode"), status.get("sub_mode"))
+            self._set_mode(status.get("mode"), status.get("sub_mode"))
+            # Studio shows the error of the ``error`` mode by its code
+            code = status.get("error_code")
+            self._latest["error_code"] = str(code) if code and self._latest["alarm_present"] else "none"
         if isinstance(status.get("material_loaded"), bool):
             self._latest["material_loaded"] = status["material_loaded"]
         progress = status.get("progress")
         if isinstance(progress, (int, float)):
             # 0-1 while a job runs; the last job's stays at 1 afterwards
             self._latest["task_progress"] = round(float(progress) * 100, 1)
+
+    def _set_mode(self, mode: Any, sub_mode: Any) -> None:
+        self._latest["mode"] = str(mode or "").lower()
+        self._latest["status"] = ucp_status(mode, sub_mode)
+        self._latest["alarm_present"] = self._latest["mode"] == "error"
+
+    def _apply_preferences(self, preferences: dict[str, Any]) -> None:
+        self._latest["device_config"] = {
+            **self._latest.get("device_config", {}),
+            **{key: preferences[key] for key in PREFERENCES if key in preferences},
+        }
+
+    async def set_preference(self, key: str, value: Any) -> None:
+        """Write one setting, as Studio does (``Set`` with ``{key: value}``)."""
+        result = await self.invoke(CAP_PREFERENCES, "Set", {key: value})
+        if result.get("success") is not True:
+            raise UcpError(f"{CAP_PREFERENCES} Set", "failed", str(result))
+        self._apply_preferences({key: value})
+
+    # --- Jobs -------------------------------------------------------------
+
+    async def _newest_job(self) -> dict[str, Any]:
+        reply = await self._call(UCP_LIST_JOBS, {"limit": 1})
+        jobs = reply.get("jobs") or []
+        return jobs[0] if jobs else {}
+
+    async def _look_at_jobs(self) -> None:
+        """The newest job; its changes become job events."""
+        async with self._job_lock:
+            job = await self._newest_job()
+            self._track_job(str(job.get("jobId") or ""), str(job.get("status") or ""))
+
+    def _track_job(self, job_id: str, state: str) -> None:
+        last, self._job = self._job, (job_id, state)
+        if last is None or last == self._job:
+            # The first look sees what ended before
+            return
+        before = last[1] if job_id == last[0] else ""
+        if state in ("JOB_RUNNING", "JOB_PAUSED") and before in ("", "JOB_QUEUED"):
+            self.pending_job_events.append("started")
+        if state == "JOB_PAUSED":
+            self.pending_job_events.append("paused")
+        elif state == "JOB_RUNNING" and before == "JOB_PAUSED":
+            self.pending_job_events.append("resumed")
+        elif state in _JOB_ENDED:
+            self.pending_job_events.append(_JOB_ENDED[state])
+
+    def _look_at_jobs_soon(self) -> None:
+        """After a mode change: look at the job now, not at the next poll."""
+        if self._job_task is None or self._job_task.done():
+            self._job_task = asyncio.get_running_loop().create_task(
+                self._look_now(), name=f"xTool UCP job {self.host}",
+            )
+
+    async def _look_now(self) -> None:
+        try:
+            await self._look_at_jobs()
+        except (UcpError, aiohttp.ClientError, TimeoutError) as err:
+            _LOGGER.debug("UCP %s: job list not read: %s", self.host, err)
+            return
+        if self.pending_job_events and self.on_push is not None:
+            self.on_push()
+
+    async def control_job(self, action: str) -> bool:
+        """Pause, resume or cancel the newest job; False when it cannot be."""
+        job = await self._newest_job()
+        if job.get("status") not in _JOB_CONTROL_FROM[action]:
+            return False
+        await self._call(UCP_JOB_CONTROL[action], {"jobId": job["jobId"]})
+        return True
 
     def _apply_summary(self, summary: dict[str, Any]) -> None:
         firmware = (summary.get("firmware") or {}).get("package_version")
@@ -403,7 +521,7 @@ class UcpProtocol(XtoolProtocol):
         "status", "cover_open", "material_loaded", "task_progress", "wifi_signal",
         "inkjet_ink_c", "inkjet_ink_m", "inkjet_ink_y", "inkjet_ink_k",
         "session_count", "working_seconds", "standby_seconds", "last_job_time_seconds",
-        "tool_slot_a", "tool_slot_b",
+        "tool_slot_a", "tool_slot_b", "alarm_present", "error_code", "device_config",
     )
 
     def apply_latest_to_state(self, state: XtoolDeviceState) -> None:
@@ -445,14 +563,22 @@ class UcpProtocol(XtoolProtocol):
             self._apply_status(payload)
             return True
         if topic == "device.status@1.mode_changed":
-            self._latest["status"] = ucp_status(payload.get("current_mode"), payload.get("current_sub_mode"))
+            self._set_mode(payload.get("current_mode"), payload.get("current_sub_mode"))
+            if not self._latest["alarm_present"]:
+                self._latest["error_code"] = "none"
+            self._look_at_jobs_soon()
             return True
         if topic.startswith("sensor.lid@1.") and isinstance(payload.get("closed"), bool):
             self._latest["cover_open"] = not payload["closed"]
             return True
-        if topic == "input.button@1.Pressed":
-            press = _BUTTON_EVENTS.get(str(payload.get("type", "")))
-            if press is not None:
-                self.pending_button_events.append(press)
-                return True
+        if topic == "sys.device.preferences@1.Changed":
+            changes = payload.get("changes") or {}
+            self._apply_preferences(changes)
+            return any(key in changes for key in PREFERENCES)
+        press = _BUTTON_EVENTS.get(topic)
+        if press == "short_press" and payload.get("type") != "short":
+            press = None
+        if press is not None:
+            self.pending_button_events.append(press)
+            return True
         return False

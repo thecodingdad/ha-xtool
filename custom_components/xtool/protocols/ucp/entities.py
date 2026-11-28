@@ -2,26 +2,31 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from homeassistant.components.binary_sensor import (
     BinarySensorDeviceClass,
     BinarySensorEntity,
 )
+from homeassistant.components.button import ButtonEntity
 from homeassistant.components.event import EventDeviceClass
+from homeassistant.components.select import SelectEntity
 from homeassistant.components.sensor import (
     SensorDeviceClass,
     SensorEntity,
     SensorStateClass,
 )
+from homeassistant.components.switch import SwitchEntity
 from homeassistant.const import (
     PERCENTAGE,
     SIGNAL_STRENGTH_DECIBELS_MILLIWATT,
     EntityCategory,
     UnitOfTime,
 )
+from homeassistant.exceptions import HomeAssistantError
 
-from ...entity import XtoolRestoringBinarySensor
+from ...const import DOMAIN
+from ...entity import XtoolEntity, XtoolRestoringBinarySensor
 from ...event import XtoolEvent
 from ...sensor import XtoolSensor, XtoolSensorEntityDescription
 from ...update import XtoolFirmwareUpdate
@@ -114,6 +119,13 @@ SENSOR_DESCRIPTIONS: tuple[XtoolSensorEntityDescription, ...] = (
         entity_category=EntityCategory.DIAGNOSTIC,
         value_fn=lambda state, _: state.wifi_signal,
     ),
+    XtoolSensorEntityDescription(
+        key="error_code",
+        translation_key="error_code",
+        icon="mdi:alert-circle-outline",
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value_fn=lambda state, _: state.error_code,
+    ),
 )
 
 
@@ -129,12 +141,15 @@ class _UcpBinarySensor(XtoolRestoringBinarySensor, BinarySensorEntity):
         coordinator: XtoolCoordinator,
         key: str,
         device_class: BinarySensorDeviceClass | None = None,
+        state_attr: str | None = None,
+        entity_category: EntityCategory | None = None,
     ) -> None:
         super().__init__(coordinator)
-        self._state_attr = key
+        self._state_attr = state_attr or key
         self._set_unique_id(key)
         self._attr_translation_key = key
         self._attr_device_class = device_class
+        self._attr_entity_category = entity_category
 
     @property
     def is_on(self) -> bool | None:
@@ -147,14 +162,143 @@ def build_ucp_binary_sensors(coordinator: XtoolCoordinator) -> list[BinarySensor
     return [
         _UcpBinarySensor(coordinator, "cover_open", BinarySensorDeviceClass.OPENING),
         _UcpBinarySensor(coordinator, "material_loaded"),
+        # On while the device is in its ``error`` mode
+        _UcpBinarySensor(
+            coordinator, "alarm", BinarySensorDeviceClass.PROBLEM, "alarm_present", EntityCategory.DIAGNOSTIC,
+        ),
     ]
 
 
-UCP_BUTTON_EVENT_TYPES: tuple[str, ...] = ("short_press", "long_press", "double_press")
+# --- Jobs ---------------------------------------------------------------------
+
+
+class _UcpJobButton(XtoolEntity, ButtonEntity):
+    """Pause, resume or cancel the running job, as Studio does (JobServiceV2)."""
+
+    def __init__(self, coordinator: XtoolCoordinator, action: str, icon: str) -> None:
+        super().__init__(coordinator)
+        self._action = action
+        self._set_unique_id(f"{action}_job")
+        self._attr_translation_key = f"{action}_job"
+        self._attr_icon = icon
+
+    async def async_press(self) -> None:
+        if not await self.coordinator.protocol.control_job(self._action):
+            raise HomeAssistantError(translation_domain=DOMAIN, translation_key=f"no_job_to_{self._action}")
+        await self.coordinator.async_request_refresh()
+
+
+def build_ucp_buttons(coordinator: XtoolCoordinator) -> list[ButtonEntity]:
+    return [
+        _UcpJobButton(coordinator, "pause", "mdi:pause"),
+        _UcpJobButton(coordinator, "resume", "mdi:play"),
+        _UcpJobButton(coordinator, "cancel", "mdi:stop"),
+    ]
+
+
+UCP_JOB_EVENT_TYPES: tuple[str, ...] = ("started", "paused", "resumed", "cancelled", "finished", "failed")
+
+
+class UcpJobEvent(XtoolEvent):
+    """The jobs' changes, from the device's job list."""
+
+    _kind = "job"
+    _attr_icon = "mdi:briefcase-check"
+
+    def __init__(self, coordinator: XtoolCoordinator) -> None:
+        super().__init__(coordinator, "job", UCP_JOB_EVENT_TYPES)
+
+
+# --- Settings -----------------------------------------------------------------
+
+
+class _UcpSetting(XtoolEntity):
+    """A setting of Studio's C1 extension, by the device's key."""
+
+    _attr_entity_category = EntityCategory.CONFIG
+
+    def __init__(self, coordinator: XtoolCoordinator, preference: str, key: str) -> None:
+        super().__init__(coordinator)
+        self._preference = preference
+        self._set_unique_id(key)
+        self._attr_translation_key = key
+
+    def _value(self) -> Any:
+        data = self.coordinator.data
+        return None if data is None else data.device_config.get(self._preference)
+
+    @property
+    def available(self) -> bool:
+        return super().available and self._value() is not None
+
+    async def _write(self, value: Any) -> None:
+        data = self.coordinator.data
+        if data is None:
+            return
+        # Shown at once; the device reports the change as an event
+        await self.coordinator.async_write(
+            {"device_config": {**data.device_config, self._preference: value}},
+            self.coordinator.protocol.set_preference(self._preference, value),
+        )
+
+
+class UcpSettingSwitch(_UcpSetting, SwitchEntity):
+    """An on / off setting."""
+
+    @property
+    def is_on(self) -> bool | None:
+        value = self._value()
+        return None if value is None else bool(value)
+
+    async def async_turn_on(self, **kwargs: Any) -> None:
+        await self._write(True)
+
+    async def async_turn_off(self, **kwargs: Any) -> None:
+        await self._write(False)
+
+
+class UcpScanPrecision(_UcpSetting, SelectEntity):
+    """Studio: Scan precision (the scanner's resolution, 300 or 600 DPI)."""
+
+    _attr_icon = "mdi:line-scan"
+    _attr_options = ["300", "600"]
+
+    def __init__(self, coordinator: XtoolCoordinator) -> None:
+        super().__init__(coordinator, "cis_dpi", "scan_precision")
+
+    @property
+    def current_option(self) -> str | None:
+        value = self._value()
+        return None if value is None else str(value)
+
+    async def async_select_option(self, option: str) -> None:
+        await self._write(int(option))
+
+
+def build_ucp_switches(coordinator: XtoolCoordinator) -> list[SwitchEntity]:
+    return [
+        UcpSettingSwitch(coordinator, preference, key)
+        for preference, key in (
+            ("auto_feed", "auto_feed"),
+            ("ink_pre_print_enabled", "ink_pre_print_maintenance"),
+            ("ink_post_print_enabled", "ink_post_print_maintenance"),
+            ("ink_scheduled_enabled", "ink_scheduled_maintenance"),
+        )
+    ]
+
+
+def build_ucp_selects(coordinator: XtoolCoordinator) -> list[SelectEntity]:
+    return [UcpScanPrecision(coordinator)]
+
+
+# --- Events -------------------------------------------------------------------
+
+
+UCP_BUTTON_EVENT_TYPES: tuple[str, ...] = ("short_press", "double_press")
 
 
 class UcpButtonEvent(XtoolEvent):
-    """Presses of the device's button (``input.button@1.Pressed``)."""
+    """Presses of the device's button (``input.button@1``)."""
 
     _kind = "button"
     _attr_device_class = EventDeviceClass.BUTTON
@@ -165,7 +309,7 @@ class UcpButtonEvent(XtoolEvent):
 
 
 def build_ucp_events(coordinator: XtoolCoordinator) -> list[EventEntity]:
-    return [UcpButtonEvent(coordinator)]
+    return [UcpButtonEvent(coordinator), UcpJobEvent(coordinator)]
 
 
 class UcpFirmwareUpdate(XtoolFirmwareUpdate):

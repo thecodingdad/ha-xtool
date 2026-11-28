@@ -3363,6 +3363,8 @@ Studio's C1 extension reads them:
 | `/dev/sensor/lid/main@1` | `GetState` | `{closed, timestamp}` |
 | `/core/device/toolhead@1` | `GetStatus` | `slots: [{slot_id: "A", category: "inkjet", type: 1, type_name: "inkjet", installed}, {slot_id: "B", category: "blade", type: 21, type_name: "fine_cut_knife", installed}]` |
 | `/dev/net/wlan/main@1` | `GetStatus` | `ssid`, `bssid`, `channel`, `frequency_mhz`, `signal` (dBm), `ip_address` |
+| `/sys/preferences/main@1` | `Get` | every setting by its key (below) |
+| `/sys/preferences/main@1` | `Set` | params `{<key>: <value>}`; answers `{success: true}` |
 
 `mode` as Studio shows it: `idle` and `sleep` idle, `job_ready` ready
 to start, `working` processing, `running` processing when `sub_mode` is
@@ -3370,6 +3372,65 @@ to start, `working` processing, `running` processing when `sub_mode` is
 tells the material: `unloaded`, `loaded`, … Studio reads the job's
 progress from `/core/fabrication/cutting@1 GetProgress` and
 `/core/fabrication/inkjet_processor@1 GetProgress` too.
+
+Placed material starts the automatic feed: mode `running` / `feeding`
+while the C1 draws it in and scans it, then `idle` / `loaded` (mode
+change reasons `feed_start`, `feed_done`; a press of the button during
+the feed: `feed_cancel`, mode `paused`, and the next press feeds it out,
+`feed_out_start`). No job is created for it. Opening the lid wakes the
+C1 from `sleep` (`lid_open`), closing it sends it back (`lid_close`),
+and it falls asleep on its own after `sleep_timeout` (1200 s), also
+while a client follows its events. A client connecting woke it
+(`wss_connect`); reading capabilities does not.
+
+In mode `error`, Studio shows the error by `error_code`, with
+`error_type`, `error_info`, `error_severity` and `error_recoverable`.
+`/sys/error_history/main@1 Get` lists the past errors: `{events:
+[{errorCode, errorType, errorInfo, occurred_at, sequence}]}`, for
+example `ERROR_CODE_DEVICE_HOME_FAULT` (`errorType: limit`, `errorInfo:
+W`) or `ERROR_CODE_DEVICE_MOTION_FAULT` (`over_pos_err`, `X`).
+
+### Settings
+
+`/sys/preferences/main@1 Get` answers about 70 settings, most of them
+calibration. Studio's C1 extension shows these (it falls back to
+`/sys/config/main@1`, which answers the same on V0.11.2):
+
+| Key | Studio | Values |
+|---|---|---|
+| `cis_dpi` | Device settings: scan precision | `300`, `600` |
+| `auto_feed` | Device settings: automatic feed of placed material | bool |
+| `adsorption_mat_auto_control` | Device settings, only with the electrostatic mat | bool |
+| `ink_pre_print_enabled` | Ink maintenance: print head care before printing | bool |
+| `ink_post_print_enabled` | Ink maintenance: … after printing | bool |
+| `ink_scheduled_enabled` | Ink maintenance: … on a schedule (`ink_scheduled_interval_days`) | bool |
+
+Each `Set` is announced as the event `sys.device.preferences@1.Changed`
+with `payload.changes` (`{cis_dpi: 600}`).
+
+### Jobs: `JobServiceV2`
+
+| Method | Request | Answer |
+|---|---|---|
+| `ListJobs` | `{limit, offset, status, deviceId}` | `{jobs, total}`, newest first |
+| `GetJob` | `{jobId}` | the job |
+| `PauseJob` / `ResumeJob` / `CancelJob` | `{jobId}` | the job |
+| `WatchJob` | `{jobId}` | a server stream of the job's events |
+
+A job: `jobId`, `status` (`JOB_QUEUED`, `JOB_RUNNING`, `JOB_PAUSED`,
+`JOB_SUCCEEDED`, `JOB_FAILED`, `JOB_CANCELED`), `progress` (0-1),
+`createdAt`, `startedAt`, `finishedAt`, `plan` (the steps: `intent`
+such as `print` or `fine_cut`, the trait and the artifact),
+`workflowState` (`currentStep`, `totalSteps`, each step's `status`,
+`progress` and `elapsedSec`), `metadata.deviceId` (the serial number)
+and `metadata.origin` (`JOB_ORIGIN_UPPER_COMPUTER` for Studio's). The
+list keeps Studio's calibrations as jobs too. With the device id of
+`ListDevices` as `deviceId`, `ListJobs` answers `{}`. A job in another
+state than the action needs answers HTTP 400 `{code:
+"failed_precondition", message: "[api] JOB_INVALID_STATE_TRANSITION:
+map[attempted_action:pause current_state:JOB_SUCCEEDED job_id:…]"}`.
+Studio pauses, resumes and cancels a job it did not start by its id
+from this list.
 
 ### Events
 
@@ -3381,14 +3442,22 @@ progress from `/core/fabrication/cutting@1 GetProgress` and
 |---|---|
 | `device.status@1.snapshot` | the status as `Get` reads it |
 | `device.status@1.mode_changed` | `current_mode`, `current_sub_mode`, `previous_mode`, `previous_sub_mode`, `reason` |
-| `sensor.lid@1.LidClosed` | `{closed: true, instance}` |
+| `sensor.lid@1.LidOpened` / `LidClosed` | `{closed, instance}` |
 | `input.button@1.Pressed` | `{type: "short"}` |
+| `input.button@1.DoubleClicked` | `{}` |
+| `sensor.mat_presence@1.MaterialPlaced` / `MaterialRemoved` / `MatEdgeDetected` | `{y}` |
+| `scanner.cis@1.scan.started` / `scan.completed` / `scan.failed` | the scan of fed material |
+| `motion.axis@1.PositionUpdated` / `HomeStart` / `HomeComplete` / … | the axes |
+| `sys.device.preferences@1.Changed` | `{changes: {<key>: <value>}}` |
 | `capability.operation.completed` | every capability call, with its input and output (base64 JSON) |
 | `system.session@1.Heartbeat` | every few seconds |
 
 While the C1 waited for the button, its mode was `idle` /
 `net_connect_waiting`; the press sent `input.button@1.Pressed` and a
 mode change to `idle` / `unloaded` (`reason: net_connect_key`).
+`GetDeviceCapability` also names the button's `LongPressed` (3 s),
+`LongPressed5s` and `Released`; Studio tells the user to hold the button
+to cancel a measurement and feed the mat out.
 
 ---
 

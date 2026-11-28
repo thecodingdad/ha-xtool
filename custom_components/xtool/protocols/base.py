@@ -555,6 +555,8 @@ class XtoolDeviceState:
     material_loaded: bool | None = None
     tool_slot_a: str | None = None
     tool_slot_b: str | None = None
+    # The C1's error code while it is in its ``error`` mode, else ``none``
+    error_code: str | None = None
     inkjet_calibrated: bool | None = None
     machine_lock: bool | None = None
 
