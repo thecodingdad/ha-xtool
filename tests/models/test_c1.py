@@ -7,6 +7,7 @@ stream, its job list and its settings.
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import AsyncIterator
 from typing import Any
 from unittest.mock import AsyncMock, patch
@@ -26,6 +27,7 @@ from custom_components.xtool.protocols.ucp.protocol import (
     UCP_JOB_CONTROL,
     UCP_LIST_JOBS,
     UCP_PAIR,
+    UCP_SUBSCRIBE,
     UCP_WATCH_PAIRING,
     UcpProtocol,
     ucp_status,
@@ -304,6 +306,18 @@ async def test_events_show_at_once() -> None:
     protocol.apply_latest_to_state(state)
     assert state.cover_open is True
     await protocol.disconnect()
+
+
+async def test_a_silent_event_stream_is_opened_again() -> None:
+    """A heartbeat comes every 4 s; a stream that falls silent without closing is opened again."""
+    with (
+        patch("custom_components.xtool.protocols.ucp.protocol.UCP_EVENT_SILENCE", 0.05),
+        patch("custom_components.xtool.protocols.ucp.protocol.UCP_EVENT_RETRY", 0),
+    ):
+        protocol = await _connected()
+        await asyncio.sleep(0.3)
+        assert sum(path == UCP_SUBSCRIBE for path, _ in protocol.sent) >= 2
+        await protocol.disconnect()
 
 
 async def test_a_changed_setting_shows_at_once() -> None:
