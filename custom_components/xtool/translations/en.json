@@ -114,6 +114,12 @@
   },
   "entity": {
     "sensor": {
+      "tool_slot_b": {
+        "name": "Tool in slot B"
+      },
+      "tool_slot_a": {
+        "name": "Tool in slot A"
+      },
       "accessory_ductfanv3_post_run": {
         "name": "Time the inline fan continues to work"
       },
@@ -887,6 +893,9 @@
       }
     },
     "binary_sensor": {
+      "material_loaded": {
+        "name": "Material loaded"
+      },
       "cover_open": {
         "name": "Cover"
       },

@@ -1,6 +1,10 @@
 {
   "entity": {
     "binary_sensor": {
+      "material_loaded": {
+        "default": "mdi:layers-off-outline",
+        "state": { "on": "mdi:layers-outline" }
+      },
       "lid": {
         "default": "mdi:window-shutter-open",
         "state": { "off": "mdi:window-shutter" }
