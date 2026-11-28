@@ -3445,6 +3445,7 @@ from this list.
 | `sensor.lid@1.LidOpened` / `LidClosed` | `{closed, instance}` |
 | `input.button@1.Pressed` | `{type: "short"}` |
 | `input.button@1.DoubleClicked` | `{}` |
+| `input.button@1.LongPressed` | `{}`, the button held for 3 s (no `Pressed` before it) |
 | `sensor.mat_presence@1.MaterialPlaced` / `MaterialRemoved` / `MatEdgeDetected` | `{y}` |
 | `scanner.cis@1.scan.started` / `scan.completed` / `scan.failed` | the scan of fed material |
 | `motion.axis@1.PositionUpdated` / `HomeStart` / `HomeComplete` / … | the axes |
@@ -3455,9 +3456,10 @@ from this list.
 While the C1 waited for the button, its mode was `idle` /
 `net_connect_waiting`; the press sent `input.button@1.Pressed` and a
 mode change to `idle` / `unloaded` (`reason: net_connect_key`).
-`GetDeviceCapability` also names the button's `LongPressed` (3 s),
-`LongPressed5s` and `Released`; Studio tells the user to hold the button
-to cancel a measurement and feed the mat out.
+`GetDeviceCapability` also names the button's `LongPressed5s` and
+`Released`; Studio tells the user to hold the button to cancel a
+measurement and feed the mat out. Held for 3 s while idle without a
+mat, the C1 does nothing visible but sends `LongPressed`.
 
 ---
 

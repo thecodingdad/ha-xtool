@@ -116,10 +116,12 @@ _MODES: dict[str, XtoolStatus] = {
 }
 
 # The button's events and the event types they show as: a short press
-# is ``Pressed`` with ``type: short``, a double click its own event
+# is ``Pressed`` with ``type: short``; a double click and holding it for
+# 3 s are events of their own
 _BUTTON_EVENTS = {
     "input.button@1.Pressed": "short_press",
     "input.button@1.DoubleClicked": "double_press",
+    "input.button@1.LongPressed": "long_press",
 }
 
 
