@@ -3,8 +3,8 @@
 Captured 2026-11-28 from a C1 with firmware V0.11.2 (auto-process
 V0.11.2, kernel V01.00.36), idle then asleep, lid closed, no material
 loaded, the print head in slot A and the fine-cut knife in slot B; then
-the lid, the button, material fed in and the settings from its event
-stream, and its job list (no job was run). The device id, serial number,
+the lid, the button (pressed, double clicked, held), material fed in
+and the settings from its event stream, and its job list (no job was run). The device id, serial number,
 MAC addresses, Wi-Fi name and addresses are replaced.
 """
 
@@ -243,6 +243,19 @@ DOUBLE_CLICK_EVENT = {'eventId': '6366843c-39fa-411d-99ea-b80bffc84082',
  'seq': '56044',
  'trait': {'traitId': 'input.button@1',
            'eventName': 'DoubleClicked',
+           'deviceId': '10000000000000001',
+           'payload': {}}}
+
+# ... the button held for 3 s
+LONG_PRESS_EVENT = {'eventId': '08e54ecb-5337-41c0-ae4c-c371c9e8093d',
+ 'topic': 'input.button@1.LongPressed',
+ 'source': {'resource': {'deviceId': '10000000000000001',
+                         'traitId': 'input.button@1',
+                         'capabilityId': '/dev/button/main@1'}},
+ 'ts': '2026-11-28T21:21:12.617423654Z',
+ 'seq': '57334',
+ 'trait': {'traitId': 'input.button@1',
+           'eventName': 'LongPressed',
            'deviceId': '10000000000000001',
            'payload': {}}}
 

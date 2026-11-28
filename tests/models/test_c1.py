@@ -42,6 +42,7 @@ from .c1_capture import (
     LID_CLOSED_EVENT,
     LID_OPENED_EVENT,
     LIST_DEVICES,
+    LONG_PRESS_EVENT,
     MODE_CHANGED_EVENT,
     PAIR_AUTHORIZED,
     PAIR_WAITING,
@@ -296,12 +297,14 @@ def test_statuses_as_studio_shows_them(mode: str, sub_mode: str, status: XtoolSt
 
 async def test_events_show_at_once() -> None:
     protocol = await _connected()
-    for event in (STATUS_SNAPSHOT_EVENT, MODE_CHANGED_EVENT, LID_CLOSED_EVENT, BUTTON_EVENT, DOUBLE_CLICK_EVENT):
+    for event in (
+        STATUS_SNAPSHOT_EVENT, MODE_CHANGED_EVENT, LID_CLOSED_EVENT, BUTTON_EVENT, DOUBLE_CLICK_EVENT, LONG_PRESS_EVENT,
+    ):
         assert protocol.dispatch_event(event)
     state = XtoolDeviceState()
     protocol.apply_latest_to_state(state)
     assert (state.status, state.material_loaded, state.cover_open) == (XtoolStatus.IDLE, False, False)
-    assert protocol.pending_button_events == ["short_press", "double_press"]
+    assert protocol.pending_button_events == ["short_press", "double_press", "long_press"]
     assert protocol.dispatch_event(LID_OPENED_EVENT)
     protocol.apply_latest_to_state(state)
     assert state.cover_open is True
@@ -463,12 +466,17 @@ async def test_a_button_press_fires_the_button_event(hass: HomeAssistant, c1) ->
     assert hass.states.get(entity_id("event.button")).attributes["event_type"] == "short_press"
 
 
-async def test_a_double_click_fires_the_button_event(hass: HomeAssistant, c1) -> None:
+@pytest.mark.parametrize(("event", "event_type"), [
+    (DOUBLE_CLICK_EVENT, "double_press"), (LONG_PRESS_EVENT, "long_press"),
+])
+async def test_a_double_click_or_long_press_fires_the_button_event(
+    hass: HomeAssistant, c1, event: dict[str, Any], event_type: str,
+) -> None:
     _, protocol = c1
-    protocol.dispatch_event(DOUBLE_CLICK_EVENT)
+    protocol.dispatch_event(event)
     protocol.on_push()
     await hass.async_block_till_done()
-    assert hass.states.get(entity_id("event.button")).attributes["event_type"] == "double_press"
+    assert hass.states.get(entity_id("event.button")).attributes["event_type"] == event_type
 
 
 async def _press(hass: HomeAssistant, button: str) -> None:

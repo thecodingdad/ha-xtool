@@ -294,7 +294,7 @@ def build_ucp_selects(coordinator: XtoolCoordinator) -> list[SelectEntity]:
 # --- Events -------------------------------------------------------------------
 
 
-UCP_BUTTON_EVENT_TYPES: tuple[str, ...] = ("short_press", "double_press")
+UCP_BUTTON_EVENT_TYPES: tuple[str, ...] = ("short_press", "double_press", "long_press")
 
 
 class UcpButtonEvent(XtoolEvent):
