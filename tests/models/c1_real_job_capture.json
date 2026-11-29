@@ -1,0 +1,112 @@
+{
+  "capture_note": "Real GetDevice/GetJob reply subsets from an operator-confirmed combined print-then-cut job. Identifiers are replaced; private plan/metadata and uncaptured fields are omitted. ListJobs routing replies are not retained and are supplied by the replay test. No paused response was captured.",
+  "tested_commit": "1355334dc49e6ad3f03c6791627dff6ff52d9039",
+  "reported_firmware": "1.0.0",
+  "operator_reported_sequence": [
+    "print",
+    "cut"
+  ],
+  "cases": [
+    {
+      "phase": "queued",
+      "observed_at": "2026-11-29T17:56:23.067293+00:00",
+      "get_device": {
+        "capability": {
+          "device": {
+            "deviceCode": "DQ003",
+            "deviceName": "xTool_C1_TEST01",
+            "firmware": {
+              "version": "1.0.0"
+            },
+            "sn": "MXGKTEST0001"
+          }
+        },
+        "firmwareVersion": "1.0.0",
+        "id": "12345678901234567",
+        "name": "xTool_C1_TEST01",
+        "status": "DEVICE_STATUS_IDLE"
+      },
+      "get_job": {
+        "createdAt": "2026-11-29T17:56:22.556835168Z",
+        "jobId": "LIVE_JOB_TEST_1",
+        "status": "JOB_QUEUED"
+      },
+      "mapped_status": "idle"
+    },
+    {
+      "phase": "running",
+      "observed_at": "2026-11-29T17:57:01.969702+00:00",
+      "get_device": {
+        "capability": {
+          "device": {
+            "deviceCode": "DQ003",
+            "deviceName": "xTool_C1_TEST01",
+            "firmware": {
+              "version": "1.0.0"
+            },
+            "sn": "MXGKTEST0001"
+          }
+        },
+        "firmwareVersion": "1.0.0",
+        "id": "12345678901234567",
+        "name": "xTool_C1_TEST01",
+        "status": "DEVICE_STATUS_IDLE"
+      },
+      "get_job": {
+        "createdAt": "2026-11-29T17:56:22.556835168Z",
+        "jobId": "LIVE_JOB_TEST_1",
+        "startedAt": "2026-11-29T17:57:00.860830553Z",
+        "status": "JOB_RUNNING"
+      },
+      "mapped_status": "processing"
+    },
+    {
+      "phase": "succeeded",
+      "observed_at": "2026-11-29T17:58:29.202749+00:00",
+      "get_device": {
+        "capability": {
+          "device": {
+            "deviceCode": "DQ003",
+            "deviceName": "xTool_C1_TEST01",
+            "firmware": {
+              "version": "1.0.0"
+            },
+            "sn": "MXGKTEST0001"
+          }
+        },
+        "firmwareVersion": "1.0.0",
+        "id": "12345678901234567",
+        "name": "xTool_C1_TEST01",
+        "status": "DEVICE_STATUS_IDLE"
+      },
+      "get_job": {
+        "createdAt": "2026-11-29T17:56:22.556835168Z",
+        "finishedAt": "2026-11-29T17:58:28.290811035Z",
+        "jobId": "LIVE_JOB_TEST_1",
+        "progress": 1,
+        "startedAt": "2026-11-29T17:57:00.860830553Z",
+        "status": "JOB_SUCCEEDED"
+      },
+      "mapped_status": "idle"
+    }
+  ],
+  "ha_state_sequence": [
+    "idle",
+    "processing",
+    "idle"
+  ],
+  "ha_transitions": [
+    {
+      "status": "idle",
+      "observed_at": "2026-11-29T17:53:43.816217+00:00"
+    },
+    {
+      "status": "processing",
+      "observed_at": "2026-11-29T17:57:05.572824+00:00"
+    },
+    {
+      "status": "idle",
+      "observed_at": "2026-11-29T17:58:31.150595+00:00"
+    }
+  ]
+}

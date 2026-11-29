@@ -663,6 +663,12 @@
       "inkjet_ink_k": {
         "name": "Tintenstand Schwarz"
       },
+      "inkjet_type": {
+        "name": "Tintenpatronentyp"
+      },
+      "ip_address": {
+        "name": "IP-Adresse"
+      },
       "inkjet_sn": {
         "name": "Seriennummer Druckkopf"
       },
@@ -898,6 +904,12 @@
     "binary_sensor": {
       "material_loaded": {
         "name": "Material eingelegt"
+      },
+      "mat_present": {
+        "name": "Matten-Präsenzsignal"
+      },
+      "material_on_mat": {
+        "name": "Scanvorgang"
       },
       "cover_open": {
         "name": "Deckel"

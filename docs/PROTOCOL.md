@@ -3316,15 +3316,27 @@ extension `xcs-ext-dq003`) speaks neither V1 nor V2. Studio's
 `ext.json` lists protocol `UCP` with channel `connect-rpc` on port
 23333, `secure: true` and a token exchange. It is
 [Connect-RPC](https://connectrpc.com/docs/protocol) with JSON bodies
-over HTTPS (self-signed certificate): `POST /ucp.v1.<Service>/<Method>`,
+over HTTPS: `POST /ucp.v1.<Service>/<Method>`,
 headers `Content-Type: application/json` and
 `Connect-Protocol-Version: 1`. Server streams use
 `application/connect+json` and the 5-byte Connect envelope (flags,
 length) around each JSON message; flag `0x02` ends the stream.
-Everything here was checked on a C1 with firmware V0.11.2
+The original capability and event observations were captured on a C1 with firmware V0.11.2
 (`/sys/version@1`: `auto-process:V0.11.2+kernel:V01.00.36+schemas:V0.11.1`).
 
-The C1 answers no UDP discovery (V1 or V2) and has no other port open
+An inspected C1 presents a publicly trusted Let's Encrypt certificate with
+SANs `<serial-lowercase>.xtooldevice.com` and
+`*.<serial-lowercase>.xtooldevice.com`. Connect to its LAN IP while validating
+the normal CA chain and that exact serial-specific hostname. An IP hostname
+mismatch does not mean that the certificate is self-signed. Only anonymous
+initial `ListDevices` discovery may omit verification before the serial is
+known; bind the identity before sending any credentials. A previously stored
+token must use its previously trusted serial, never a replacement learned
+anonymously. Do not follow redirects carrying pairing or session credentials.
+
+The C1 advertises `_ucp._tcp.local.`; its host and WLAN service instances can
+resolve to the same IP. Deduplicate addresses and confirm them with anonymous
+`ListDevices`. The C1 answers no UDP discovery (V1 or V2) and has no other port open
 but 2222 (SSH).
 
 ### Identity and pairing
@@ -3362,9 +3374,28 @@ Studio's C1 extension reads them:
 | `/sys/device/summary/main@1` | `Get` | `firmware.package_version`, `identity`, `ink_status.remaining.{c,m,y,k}.{ml,pct}`, `work_heads.slot_{a,b}.type`, `working_statistics` (`job_count`, `working_time_seconds`, `standby_time_seconds`, `last_work_duration_seconds`), `machine_state`, `configs`, `calibration` |
 | `/dev/sensor/lid/main@1` | `GetState` | `{closed, timestamp}` |
 | `/core/device/toolhead@1` | `GetStatus` | `slots: [{slot_id: "A", category: "inkjet", type: 1, type_name: "inkjet", installed}, {slot_id: "B", category: "blade", type: 21, type_name: "fine_cut_knife", installed}]` |
+| `/dev/sensor/mat_presence/main@1` | `GetStatus` | `mat_present`, `material_on_mat`, `sensor_ok`, and left/right/back sensor flags |
+| `/dev/printing/head/slot_1@1` | `GetStatus` | `installed`, `has_cartridge_signal`, `estimate_remaining_{c,m,y,k}_pct` and corresponding `_ml` estimates |
+| `/dev/printing/head/slot_1@1` | `GetInkjetType` | Observed `{inkjet_type: 1, type_name: "pigment"}` |
 | `/dev/net/wlan/main@1` | `GetStatus` | `ssid`, `bssid`, `channel`, `frequency_mhz`, `signal` (dBm), `ip_address` |
 | `/sys/preferences/main@1` | `Get` | every setting by its key (below) |
 | `/sys/preferences/main@1` | `Set` | params `{<key>: <value>}`; answers `{success: true}` |
+
+The explicit status `material_loaded` is separate from raw mat-sensor flags.
+A real loaded mat with material on it returned `material_loaded: true`,
+`mat_present: true` and `material_on_mat: false`. The latter is not established
+as a reliable indication that the mat is empty, nor as a QR-code recognition
+result. These sensor and cartridge getters take empty parameters; do not
+substitute the sensor's `Detect` or `Calibrate` operations for status reads.
+The percentages matched the summary's estimates. Status can include extra
+fields missing from the advertised output schema. Printhead replies also
+contain activation and lot/serial identifiers: retain only necessary fields,
+not whole replies, in logs or shared captures.
+
+Firmware fields describe different layers: on the same C1, `GetDevice`
+reported `firmwareVersion: "1.0.0"` while summary's
+`firmware.package_version` was `V0.11.2`. Compare package versions with package
+versions, not with the generic device-service version.
 
 `mode` as Studio shows it: `idle` and `sleep` idle, `job_ready` ready
 to start, `working` processing, `running` processing when `sub_mode` is
@@ -3431,6 +3462,15 @@ state than the action needs answers HTTP 400 `{code:
 map[attempted_action:pause current_state:JOB_SUCCEEDED job_id:…]"}`.
 Studio pauses, resumes and cancels a job it did not start by its id
 from this list.
+
+Current running or paused records should be queried before historical records
+when selecting a job; a newer queued/history record alone is not proof of the
+currently executing job. Status filters for `JOB_RUNNING` and `JOB_PAUSED`
+were exercised against the device. A later operator-run print-and-cut capture
+retained real `JOB_QUEUED → JOB_RUNNING → JOB_SUCCEEDED` GetJob replies, while
+GetDevice remained idle. Those records establish actual execution, not the
+device-mode/event responses or pause/resume behavior during that job. Live
+job controls and paused-state observations still need hardware validation.
 
 ### Events
 

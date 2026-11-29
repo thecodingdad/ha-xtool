@@ -2,7 +2,7 @@
 
 Studio's ``UcpDeviceConnection`` (shell) and the C1 extension
 (``xcs-ext-dq003``): Connect-RPC with JSON over HTTPS on port 23333
-(self-signed certificate), ``POST /ucp.v1.<Service>/<Method>``.
+(device-identity-verified TLS), ``POST /ucp.v1.<Service>/<Method>``.
 
 - ``DeviceService/ListDevices`` answers without a token: the device id,
   name, code and serial number.
@@ -27,8 +27,10 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import ipaddress
 import json
 import logging
+import re
 import ssl
 import struct
 import time
@@ -36,6 +38,7 @@ from collections.abc import AsyncIterator, Callable
 from typing import Any
 
 import aiohttp
+from homeassistant.util.ssl import get_default_context, get_default_no_verify_context
 
 from ...const import XtoolStatus
 from ..base import (
@@ -56,6 +59,8 @@ UCP_TIMEOUT = 10.0
 # this long without a message it is opened again.
 UCP_EVENT_SILENCE = 30.0
 UCP_EVENT_RETRY = 5.0
+UCP_MAX_FRAME = 4 * 1024 * 1024
+_SERIAL_RE = re.compile(r"[A-Za-z0-9-]+\Z")
 
 UCP_LIST_DEVICES = "/ucp.v1.DeviceService/ListDevices"
 UCP_PAIR = "/ucp.v1.PairingService/Pair"
@@ -146,11 +151,40 @@ class UcpUnauthorized(UcpError):
 
 
 def _ssl_context() -> ssl.SSLContext:
-    # The device's certificate is self-signed, as for the WS-V2 lasers
-    context = ssl.create_default_context()
-    context.check_hostname = False
-    context.verify_mode = ssl.CERT_NONE
-    return context
+    """Use the system trust store for all identity-bound connections."""
+    return get_default_context()
+
+
+def _take_connect_frames(pending: bytearray) -> list[tuple[int, dict[str, Any]]]:
+    """Take complete frames from a buffer, retaining any incomplete tail."""
+    frames: list[tuple[int, dict[str, Any]]] = []
+    while len(pending) >= 5:
+        flags, size = struct.unpack(">BI", pending[:5])
+        if flags not in (0, 2):
+            raise ValueError("unsupported Connect frame flags")
+        if size > UCP_MAX_FRAME:
+            raise ValueError("Connect frame exceeds 4 MiB")
+        if len(pending) < 5 + size:
+            break
+        raw = bytes(pending[5:5 + size])
+        del pending[:5 + size]
+        message = json.loads(raw) if raw.strip() else {}
+        if not isinstance(message, dict):
+            raise ValueError("Connect message must be a JSON object")
+        frames.append((flags, message))
+    return frames
+
+
+def _decode_connect_frames(chunks: Any) -> list[tuple[int, dict[str, Any]]]:
+    """Decode complete Connect frames and reject malformed/truncated data."""
+    pending = bytearray()
+    frames: list[tuple[int, dict[str, Any]]] = []
+    for chunk in chunks:
+        pending.extend(chunk)
+        frames.extend(_take_connect_frames(pending))
+    if pending:
+        raise ValueError("truncated Connect frame")
+    return frames
 
 
 def _envelope(message: dict[str, Any]) -> bytes:
@@ -164,8 +198,11 @@ class UcpProtocol(XtoolProtocol):
 
     PAIRING = True
 
-    def __init__(self, host: str, port: int = UCP_PORT) -> None:
+    def __init__(self, host: str, port: int = UCP_PORT, expected_serial_number: str | None = None) -> None:
         super().__init__(host)
+        if expected_serial_number is not None and not _SERIAL_RE.fullmatch(expected_serial_number):
+            raise ValueError("UCP serial is not safe for a TLS hostname")
+        self.expected_serial_number = expected_serial_number
         self._base = f"https://{host}:{port}"
         self._session: aiohttp.ClientSession | None = None
         self._ssl = _ssl_context()
@@ -177,6 +214,7 @@ class UcpProtocol(XtoolProtocol):
         self.pairing_token = ""
         self.on_pairing_token: Callable[[str], None] | None = None
         self._session_token = ""
+        self._auth_refresh_lock = asyncio.Lock()
         self._identity: dict[str, Any] = {}
         self._latest: dict[str, Any] = {}
         self._poll_counter = 0
@@ -214,14 +252,33 @@ class UcpProtocol(XtoolProtocol):
             headers["Authorization"] = "Bearer " + self._session_token
         return headers
 
+    def _redact_credentials(self, message: Any) -> str:
+        text = str(message)
+        for secret in (self.pairing_token, self._session_token):
+            if secret:
+                text = text.replace(secret, "[redacted]")
+        return text
+
     async def _post(
         self, path: str, body: dict[str, Any], auth: bool = True, timeout: float = UCP_TIMEOUT,
     ) -> tuple[int, dict[str, Any]]:
         """One unary call: (HTTP status, JSON body)."""
+        if auth and (not self.expected_serial_number or not self._session_token):
+            raise PairingRequired("UCP authenticated request lacks trusted identity or session")
+        if not auth and path != UCP_LIST_DEVICES and not self.expected_serial_number:
+            raise PairingRequired("UCP credential request lacks trusted identity")
+        anonymous_discovery = path == UCP_LIST_DEVICES and not self.expected_serial_number
+        request_ssl = get_default_no_verify_context() if anonymous_discovery else self._ssl
+        kwargs: dict[str, Any] = {}
+        if self.expected_serial_number:
+            kwargs["server_hostname"] = f"{self.expected_serial_number.lower()}.xtooldevice.com"
         async with self._ensure_session().post(
-            self._base + path, json=body, headers=self._headers(auth), ssl=self._ssl,
+            self._base + path, json=body, headers=self._headers(auth), ssl=request_ssl,
+            allow_redirects=False, **kwargs,
             timeout=aiohttp.ClientTimeout(total=timeout),
         ) as response:
+            if 300 <= response.status < 400:
+                raise UcpError(path, str(response.status), "redirects are not allowed")
             text = await response.text()
             try:
                 data = json.loads(text) if text else {}
@@ -233,42 +290,62 @@ class UcpProtocol(XtoolProtocol):
         self, path: str, body: dict[str, Any], headers: dict[str, str], timeout: float | None,
     ) -> AsyncIterator[dict[str, Any]]:
         """A server stream: the JSON message of each envelope."""
+        if not self.expected_serial_number:
+            raise PairingRequired("UCP identity is not bound")
+        if path != UCP_WATCH_PAIRING and (not self.pairing_token or not self._session_token):
+            raise PairingRequired("UCP stream lacks trusted credentials")
         headers = {**headers, "Content-Type": "application/connect+json"}
         async with self._ensure_session().post(
             self._base + path, data=_envelope(body), headers=headers, ssl=self._ssl,
             timeout=aiohttp.ClientTimeout(total=timeout, sock_read=None),
+            allow_redirects=False,
+            server_hostname=f"{self.expected_serial_number.lower()}.xtooldevice.com",
         ) as response:
             if response.status != 200:
-                raise UcpError(path, str(response.status), await response.text())
+                raise UcpError(path, str(response.status), self._redact_credentials(await response.text()))
             buffer = b""
             async for chunk in response.content.iter_any():
-                buffer += chunk
-                while len(buffer) >= 5:
-                    flags, size = struct.unpack(">BI", buffer[:5])
-                    if len(buffer) < 5 + size:
-                        break
-                    data, buffer = buffer[5:5 + size], buffer[5 + size:]
-                    message = json.loads(data) if data.strip() else {}
+                pending = bytearray(buffer + chunk)
+                buffer = b""
+                try:
+                    frames = _take_connect_frames(pending)
+                except (ValueError, json.JSONDecodeError) as err:
+                    raise UcpError(path, "invalid_frame", "invalid Connect frame") from err
+                buffer = bytes(pending)
+                for flags, message in frames:
                     if flags & 2:
                         # End of stream: an error, or nothing
+                        if buffer:
+                            raise UcpError(path, "invalid_frame", "data follows Connect end frame")
                         if isinstance(message.get("error"), dict):
                             error = message["error"]
-                            raise UcpError(path, str(error.get("code")), str(error.get("message")))
+                            raise UcpError(path, str(error.get("code")), self._redact_credentials(error.get("message", "")))
                         return
                     yield message
+            if buffer:
+                raise UcpError(path, "invalid_frame", "truncated Connect frame")
 
     async def _call(self, path: str, body: dict[str, Any], timeout: float = UCP_TIMEOUT) -> dict[str, Any]:
         """An authorized call; a silent pairing renews an expired session."""
+        if not self.expected_serial_number or not self._session_token or not self.pairing_token:
+            raise PairingRequired("UCP call lacks trusted identity or credentials")
         for attempt in (1, 2):
+            session_token = self._session_token
             status, data = await self._post(path, body, timeout=timeout)
             if status in (401, 403) and attempt == 1:
                 _LOGGER.debug("UCP %s: session token refused (%s), pairing again", self.host, status)
-                await self._authorize()
+                async with self._auth_refresh_lock:
+                    if self._session_token == session_token:
+                        await self._authorize()
                 continue
             if status in (401, 403):
-                raise UcpUnauthorized(path, str(data.get("code", status)), str(data.get("message", "")))
+                unauthorized = UcpUnauthorized(
+                    path, str(data.get("code", status)),
+                    self._redact_credentials(data.get("message", "")),
+                )
+                raise unauthorized
             if status != 200:
-                raise UcpError(path, str(data.get("code", status)), str(data.get("message", "")))
+                raise UcpError(path, str(data.get("code", status)), self._redact_credentials(data.get("message", "")))
             return data
         raise UcpError(path, "unauthenticated", "no session")
 
@@ -279,7 +356,10 @@ class UcpProtocol(XtoolProtocol):
             "operation": operation, "params": params or {}, "sync": True,
         })
         if reply.get("state") != "SUCCEEDED":
-            raise UcpError(f"{capability} {operation}", str(reply.get("state")), str(reply.get("error", "")))
+            raise UcpError(
+                f"{capability} {operation}", str(reply.get("state")),
+                self._redact_credentials(reply.get("error", "")),
+            )
         result = reply.get("result")
         return result if isinstance(result, dict) else {}
 
@@ -289,16 +369,38 @@ class UcpProtocol(XtoolProtocol):
         """``ListDevices`` without a token: the device id and identity."""
         status, data = await self._post(UCP_LIST_DEVICES, {"limit": 10, "offset": 0}, auth=False)
         devices = data.get("devices") if status == 200 else None
-        if not devices:
+        if not isinstance(devices, list) or not devices:
             raise ConnectionError(f"UCP {self.host}: ListDevices answered {status}")
-        device = devices[0]
-        self._device_id = str(device.get("id", ""))
-        self._identity = (device.get("capability") or {}).get("device") or {}
+        candidates = []
+        for device in devices:
+            if not isinstance(device, dict):
+                continue
+            info = ((device.get("capability") or {}).get("device") or {})
+            serial = info.get("sn")
+            if info.get("deviceCode") == "DQ003" and isinstance(serial, str) and _SERIAL_RE.fullmatch(serial):
+                candidates.append((device, info))
+        if self.expected_serial_number:
+            matches = [(device, info) for device, info in candidates if info["sn"] == self.expected_serial_number]
+        else:
+            matches = candidates
+        if len(matches) != 1:
+            raise ConnectionError(f"UCP {self.host}: no unique trusted C1 identity")
+        device, self._identity = matches[0]
+        if self.expected_serial_number is None:
+            self.expected_serial_number = self._identity["sn"]
+        self._device_id = device.get("id") if isinstance(device.get("id"), str) else ""
+        if not self._device_id:
+            raise ConnectionError(f"UCP {self.host}: ListDevices omitted device id")
         self._identity.setdefault("deviceName", device.get("name", ""))
 
     def _authorized(self, reply: dict[str, Any]) -> None:
-        self._session_token = str(reply.get("sessionToken") or "")
-        token = str(reply.get("token") or "")
+        if reply.get("authState") != AUTH_AUTHORIZED:
+            raise PairingRequired("UCP did not authorize pairing")
+        session_token = reply.get("sessionToken")
+        token = reply.get("token") or self.pairing_token
+        if not isinstance(session_token, str) or not session_token or not isinstance(token, str) or not token:
+            raise PairingRequired("UCP returned invalid credentials")
+        self._session_token = session_token
         if token and token != self.pairing_token:
             self.pairing_token = token
             if self.on_pairing_token is not None:
@@ -306,11 +408,17 @@ class UcpProtocol(XtoolProtocol):
 
     async def _authorize(self) -> None:
         """Pair with the stored token, without the button."""
+        if not self.expected_serial_number:
+            raise PairingRequired("UCP trusted serial is missing")
+        if not self.pairing_token:
+            raise PairingRequired("UCP permanent token is missing")
         body: dict[str, Any] = {"client_info": UCP_CLIENT_INFO}
         if self.pairing_token:
             body["token"] = self.pairing_token
         status, reply = await self._post(UCP_PAIR, body, auth=False)
-        state = reply.get("authState")
+        if status in (401, 403):
+            raise PairingRequired("UCP pairing credentials were rejected")
+        state = reply.get("authState") if status == 200 else None
         if state == AUTH_AUTHORIZED:
             self._authorized(reply)
             return
@@ -321,6 +429,8 @@ class UcpProtocol(XtoolProtocol):
         raise ConnectionError(f"UCP {self.host}: Pair answered {status} {state}")
 
     async def connect(self) -> None:
+        if self.pairing_token and not self.expected_serial_number:
+            raise PairingRequired("stored UCP token has no trusted serial")
         await self._identify()
         await self._authorize()
         self._connected = True
@@ -328,11 +438,15 @@ class UcpProtocol(XtoolProtocol):
 
     async def pair(self, timeout: float) -> None:
         """Connect, waiting up to ``timeout`` s for the button press."""
+        if self.pairing_token and not self.expected_serial_number:
+            raise PairingRequired("stored UCP token has no trusted serial")
         await self._identify()
         body: dict[str, Any] = {"client_info": UCP_CLIENT_INFO}
         if self.pairing_token:
             body["token"] = self.pairing_token
-        _, reply = await self._post(UCP_PAIR, body, auth=False)
+        status, reply = await self._post(UCP_PAIR, body, auth=False)
+        if status != 200:
+            raise PairingFailed("blocked")
         if reply.get("authState") == AUTH_WAITING_BUTTON:
             reply = {}
             with contextlib.suppress(TimeoutError):
@@ -375,8 +489,15 @@ class UcpProtocol(XtoolProtocol):
         info.device_name = str(self._identity.get("deviceName", ""))
         info.mac_address = str(self._identity.get("macAddress", ""))
         if self._connected:
-            with contextlib.suppress(Exception):
+            try:
                 summary = await self.invoke(CAP_SUMMARY, "Get")
+            except (PairingRequired, PairingFailed):
+                raise
+            except UcpUnauthorized as err:
+                raise PairingRequired(str(err)) from err
+            except (UcpError, aiohttp.ClientError, TimeoutError):
+                pass
+            else:
                 self._apply_summary(summary)
         info.main_firmware = str(self._latest.get("firmware", ""))
         return info
@@ -403,13 +524,36 @@ class UcpProtocol(XtoolProtocol):
     async def _poll_slow(self) -> None:
         self._apply_summary(await self.invoke(CAP_SUMMARY, "Get"))
         with contextlib.suppress(UcpError):
-            self._apply_toolheads(await self.invoke(CAP_TOOLHEAD, "GetStatus"))
+            self._apply_toolheads(await self._invoke_optional(CAP_TOOLHEAD, "GetStatus"))
+        self._latest["ip_address"] = None
         with contextlib.suppress(UcpError):
-            wlan = await self.invoke(CAP_WLAN, "GetStatus")
+            wlan = await self._invoke_optional(CAP_WLAN, "GetStatus")
             if isinstance(wlan.get("signal"), int):
                 self._latest["wifi_signal"] = wlan["signal"]
+            address = wlan.get("ip_address")
+            if isinstance(address, str):
+                try:
+                    ipaddress.ip_address(address)
+                except ValueError:
+                    pass
+                else:
+                    self._latest["ip_address"] = address
         with contextlib.suppress(UcpError):
-            self._apply_preferences(await self.invoke(CAP_PREFERENCES, "Get"))
+            self._apply_preferences(await self._invoke_optional(CAP_PREFERENCES, "Get"))
+        from .telemetry import read_c1_diagnostics
+
+        diagnostics = await read_c1_diagnostics(self)
+        self._latest.update({
+            key: round(value) if key.startswith("inkjet_ink_") and isinstance(value, (int, float)) else value
+            for key, value in diagnostics.items()
+        })
+
+    async def _invoke_optional(self, capability: str, operation: str) -> dict[str, Any]:
+        """Keep optional getter errors quiet, except a lost authorization."""
+        try:
+            return await self.invoke(capability, operation)
+        except UcpUnauthorized as err:
+            raise PairingRequired(str(err)) from err
 
     def _busy(self) -> bool:
         return self._latest.get("mode") not in (None, "idle", "sleep")
@@ -421,8 +565,8 @@ class UcpProtocol(XtoolProtocol):
             # Studio shows the error of the ``error`` mode by its code
             code = status.get("error_code")
             self._latest["error_code"] = str(code) if code and self._latest["alarm_present"] else "none"
-        if isinstance(status.get("material_loaded"), bool):
-            self._latest["material_loaded"] = status["material_loaded"]
+        material_loaded = status.get("material_loaded")
+        self._latest["material_loaded"] = material_loaded if type(material_loaded) is bool else None
         progress = status.get("progress")
         if isinstance(progress, (int, float)):
             # 0-1 while a job runs; the last job's stays at 1 afterwards
@@ -449,9 +593,22 @@ class UcpProtocol(XtoolProtocol):
     # --- Jobs -------------------------------------------------------------
 
     async def _newest_job(self) -> dict[str, Any]:
-        reply = await self._call(UCP_LIST_JOBS, {"limit": 1})
-        jobs = reply.get("jobs") or []
-        return jobs[0] if jobs else {}
+        """Prefer current work; a newer history record need not be the active job."""
+        for status in ("JOB_RUNNING", "JOB_PAUSED", None):
+            payload: dict[str, Any] = {"limit": 1}
+            if status is not None:
+                payload["status"] = status
+            reply = await self._call(UCP_LIST_JOBS, payload)
+            jobs = reply.get("jobs") or []
+            if not isinstance(jobs, list):
+                raise UcpError(UCP_LIST_JOBS, "invalid_response", "jobs is not a list")
+            if jobs:
+                job = jobs[0]
+                if not isinstance(job, dict) or not isinstance(job.get("jobId"), str) or not job["jobId"]:
+                    raise UcpError(UCP_LIST_JOBS, "invalid_response", "job identity is missing")
+                if status is None or job.get("status") == status:
+                    return job
+        return {}
 
     async def _look_at_jobs(self) -> None:
         """The newest job; its changes become job events."""
@@ -519,16 +676,28 @@ class UcpProtocol(XtoolProtocol):
 
     def _apply_toolheads(self, toolheads: dict[str, Any]) -> None:
         """The tool in slot A (print head) and slot B (blade, pen, foil)."""
-        for slot in toolheads.get("slots") or ():
+        self._latest.update(tool_slot_a=None, tool_slot_b=None)
+        slots = toolheads.get("slots")
+        if not isinstance(slots, list):
+            return
+        for slot in slots:
+            if not isinstance(slot, dict):
+                continue
             field = {"A": "tool_slot_a", "B": "tool_slot_b"}.get(str(slot.get("slot_id", "")).upper())
             if field is not None:
-                self._latest[field] = str(slot.get("type_name") or "") if slot.get("installed") else "none"
+                if slot.get("installed") is False:
+                    self._latest[field] = "none"
+                elif slot.get("installed") is True:
+                    label = slot.get("type_name")
+                    if isinstance(label, str) and label.strip() and len(label) <= 255:
+                        self._latest[field] = label
 
     _STATE_FIELDS = (
         "status", "cover_open", "material_loaded", "task_progress", "wifi_signal",
         "inkjet_ink_c", "inkjet_ink_m", "inkjet_ink_y", "inkjet_ink_k",
         "session_count", "working_seconds", "standby_seconds", "last_job_time_seconds",
         "tool_slot_a", "tool_slot_b", "alarm_present", "error_code", "device_config",
+        "c1_mat_present", "c1_material_on_mat", "c1_inkjet_type", "ip_address",
     )
 
     def apply_latest_to_state(self, state: XtoolDeviceState) -> None:

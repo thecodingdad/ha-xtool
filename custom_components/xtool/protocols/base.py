@@ -553,6 +553,12 @@ class XtoolDeviceState:
     # Cutting plotters (C1): material loaded, and the tool in each slot
     # (Studio's type names, e.g. ``inkjet``, ``fine_cut_knife``)
     material_loaded: bool | None = None
+    # Independent C1 sensor signals; neither is a substitute for the
+    # primary device.status material_loaded field.
+    c1_mat_present: bool | None = None
+    c1_material_on_mat: bool | None = None
+    c1_inkjet_type: str | None = None
+    ip_address: str | None = None
     tool_slot_a: str | None = None
     tool_slot_b: str | None = None
     # The C1's error code while it is in its ``error`` mode, else ``none``
