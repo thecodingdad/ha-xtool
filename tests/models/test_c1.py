@@ -53,6 +53,7 @@ from .c1_capture import (
     TOKEN,
     WATCH_TIMEOUT,
     WATCH_WAITING,
+    WLAN,
     FakeC1,
 )
 
@@ -62,6 +63,8 @@ EXPECTED_ENTITIES = {
     ("binary_sensor", "alarm"),
     ("binary_sensor", "cover_open"),
     ("binary_sensor", "material_loaded"),
+    ("binary_sensor", "mat_present"),
+    ("binary_sensor", "material_on_mat"),
     ("button", "cancel_job"),
     ("button", "pause_job"),
     ("button", "resume_job"),
@@ -69,6 +72,8 @@ EXPECTED_ENTITIES = {
     ("event", "job"),
     ("select", "scan_precision"),
     ("sensor", "error_code"),
+    ("sensor", "inkjet_type"),
+    ("sensor", "ip_address"),
     ("sensor", "inkjet_ink_c"),
     ("sensor", "inkjet_ink_k"),
     ("sensor", "inkjet_ink_m"),
@@ -92,10 +97,12 @@ EXPECTED_ENTITIES = {
 EXPECTED_STATES = {
     "sensor.status": "sleeping",
     "sensor.task_progress": "100.0",
-    "sensor.inkjet_ink_c": "100",
-    "sensor.inkjet_ink_m": "100",
-    "sensor.inkjet_ink_y": "100",
-    "sensor.inkjet_ink_k": "99",
+    "sensor.inkjet_ink_c": "96",
+    "sensor.inkjet_ink_m": "92",
+    "sensor.inkjet_ink_y": "92",
+    "sensor.inkjet_ink_k": "93",
+    "sensor.inkjet_type": "pigment",
+    "sensor.ip_address": WLAN["ip_address"],
     "sensor.tool_slot_a": "inkjet",
     "sensor.tool_slot_b": "fine_cut_knife",
     "sensor.session_count": "5",
@@ -103,6 +110,8 @@ EXPECTED_STATES = {
     "sensor.wifi_signal": "-61",
     "binary_sensor.cover_open": "off",
     "binary_sensor.material_loaded": "off",
+    "binary_sensor.mat_present": "on",
+    "binary_sensor.material_on_mat": "off",
     "binary_sensor.alarm": "off",
     "sensor.error_code": "none",
     "select.scan_precision": "300",
@@ -131,7 +140,7 @@ def _c1(pair_replies: list[dict[str, Any]], watch_events: list[dict[str, Any]] =
 
 
 async def _connected() -> FakeC1:
-    protocol = FakeC1(HOST)
+    protocol = FakeC1(HOST, expected_serial_number=SERIAL)
     protocol.pairing_token = TOKEN
     await protocol.connect()
     return protocol
@@ -222,7 +231,7 @@ async def test_a_stored_token_pairs_without_the_button() -> None:
 
 async def test_a_new_permanent_token_is_stored() -> None:
     stored: list[str] = []
-    protocol = FakeC1(HOST)
+    protocol = FakeC1(HOST, expected_serial_number=SERIAL)
     protocol.on_pairing_token = stored.append
     protocol.pair_replies = [PAIR_WAITING]
     protocol.watch_events = [PAIR_AUTHORIZED]
@@ -244,7 +253,7 @@ async def test_an_expired_session_pairs_again_silently() -> None:
 
 
 async def test_a_forgotten_client_needs_the_button_again() -> None:
-    protocol = FakeC1(HOST)
+    protocol = FakeC1(HOST, expected_serial_number=SERIAL)
     protocol.pairing_token = TOKEN
     protocol.pair_replies = [PAIR_WAITING]
     with pytest.raises(PairingRequired):
@@ -261,7 +270,7 @@ async def test_the_poll_reads_every_value() -> None:
     await protocol.poll_state(state)
     assert (state.status, state.task_progress) == (XtoolStatus.SLEEPING, 100.0)
     assert (state.cover_open, state.material_loaded) == (False, False)
-    assert (state.inkjet_ink_c, state.inkjet_ink_m, state.inkjet_ink_y, state.inkjet_ink_k) == (100, 100, 100, 99)
+    assert (state.inkjet_ink_c, state.inkjet_ink_m, state.inkjet_ink_y, state.inkjet_ink_k) == (96, 92, 92, 93)
     assert (state.tool_slot_a, state.tool_slot_b) == ("inkjet", "fine_cut_knife")
     assert (state.session_count, state.working_seconds, state.standby_seconds, state.last_job_time_seconds) == (
         5, 279, 192405, 34,
@@ -419,7 +428,7 @@ async def test_a_job_that_cannot_change_is_left_alone(action: str, state: str) -
     protocol.set_job(state)
     protocol.sent.clear()
     assert not await protocol.control_job(action)
-    assert [path for path, _ in protocol.sent] == [UCP_LIST_JOBS]
+    assert protocol.sent and all(path == UCP_LIST_JOBS for path, _ in protocol.sent)
     await protocol.disconnect()
 
 

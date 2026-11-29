@@ -1,0 +1,22 @@
+{
+  "mat": {
+    "mat_present": true,
+    "material_on_mat": false,
+    "sensor_ok": true,
+    "left": true,
+    "right": true,
+    "back": false
+  },
+  "head": {
+    "installed": true,
+    "has_cartridge_signal": true,
+    "estimate_remaining_c_pct": 95.76088498,
+    "estimate_remaining_m_pct": 91.74682220909092,
+    "estimate_remaining_y_pct": 91.68316282,
+    "estimate_remaining_k_pct": 93.33948746901409
+  },
+  "type": {
+    "inkjet_type": 1,
+    "type_name": "pigment"
+  }
+}

@@ -45,6 +45,7 @@ def _ink(color: str) -> XtoolSensorEntityDescription:
         icon="mdi:water",
         native_unit_of_measurement=PERCENTAGE,
         state_class=SensorStateClass.MEASUREMENT,
+        entity_category=EntityCategory.DIAGNOSTIC,
         value_fn=lambda state, _: getattr(state, f"inkjet_ink_{color}"),
     )
 
@@ -69,6 +70,20 @@ SENSOR_DESCRIPTIONS: tuple[XtoolSensorEntityDescription, ...] = (
         translation_key="tool_slot_b",
         icon="mdi:knife",
         value_fn=lambda state, _: state.tool_slot_b,
+    ),
+    XtoolSensorEntityDescription(
+        key="ip_address",
+        translation_key="ip_address",
+        icon="mdi:ip-network",
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value_fn=lambda state, _: state.ip_address,
+    ),
+    XtoolSensorEntityDescription(
+        key="inkjet_type",
+        translation_key="inkjet_type",
+        icon="mdi:water",
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value_fn=lambda state, _: state.c1_inkjet_type,
     ),
     XtoolSensorEntityDescription(
         key="session_count",
@@ -130,7 +145,18 @@ SENSOR_DESCRIPTIONS: tuple[XtoolSensorEntityDescription, ...] = (
 
 
 def build_ucp_sensors(coordinator: XtoolCoordinator) -> list[SensorEntity]:
-    return [XtoolSensor(coordinator, description) for description in SENSOR_DESCRIPTIONS]
+    current_keys = {"inkjet_ink_c", "inkjet_ink_m", "inkjet_ink_y", "inkjet_ink_k", "inkjet_type", "ip_address"}
+    return [
+        (_UcpCurrentSensor if description.key in current_keys else XtoolSensor)(coordinator, description)
+        for description in SENSOR_DESCRIPTIONS
+    ]
+
+
+class _UcpCurrentSensor(XtoolSensor):
+    """C1 readings where a missing current poll must not replay history."""
+
+    def _value_or_restored(self, live):
+        return live
 
 
 class _UcpBinarySensor(XtoolRestoringBinarySensor, BinarySensorEntity):
@@ -143,25 +169,31 @@ class _UcpBinarySensor(XtoolRestoringBinarySensor, BinarySensorEntity):
         device_class: BinarySensorDeviceClass | None = None,
         state_attr: str | None = None,
         entity_category: EntityCategory | None = None,
+        current_only: bool = False,
     ) -> None:
         super().__init__(coordinator)
         self._state_attr = state_attr or key
+        self._current_only = current_only
         self._set_unique_id(key)
         self._attr_translation_key = key
         self._attr_device_class = device_class
         self._attr_entity_category = entity_category
+        if current_only:
+            self._attr_entity_registry_enabled_default = True
 
     @property
     def is_on(self) -> bool | None:
         data = self.coordinator.data
         live = None if data is None else getattr(data, self._state_attr)
-        return self._is_on_or_restored(live)
+        return live if self._current_only else self._is_on_or_restored(live)
 
 
 def build_ucp_binary_sensors(coordinator: XtoolCoordinator) -> list[BinarySensorEntity]:
     return [
         _UcpBinarySensor(coordinator, "cover_open", BinarySensorDeviceClass.OPENING),
-        _UcpBinarySensor(coordinator, "material_loaded"),
+        _UcpBinarySensor(coordinator, "material_loaded", current_only=True),
+        _UcpBinarySensor(coordinator, "mat_present", state_attr="c1_mat_present", entity_category=EntityCategory.DIAGNOSTIC, current_only=True),
+        _UcpBinarySensor(coordinator, "material_on_mat", state_attr="c1_material_on_mat", entity_category=EntityCategory.DIAGNOSTIC, current_only=True),
         # On while the device is in its ``error`` mode
         _UcpBinarySensor(
             coordinator, "alarm", BinarySensorDeviceClass.PROBLEM, "alarm_present", EntityCategory.DIAGNOSTIC,

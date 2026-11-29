@@ -472,13 +472,16 @@ def _dedupe(devices: list[DiscoveredDevice]) -> list[DiscoveredDevice]:
 async def discover_devices(
     timeout: float = DISCOVERY_TIMEOUT,
 ) -> list[DiscoveredDevice]:
-    """Broadcast V1 + V2 discovery in parallel; collect every responder."""
-    v1_bcast, v1_mcast, v2 = await asyncio.gather(
+    """Collect legacy laser replies and UCP mDNS advertisements in parallel."""
+    from .ucp_discovery import discover_ucp_devices
+
+    v1_bcast, v1_mcast, v2, ucp = await asyncio.gather(
         _probe_v1("255.255.255.255", timeout, broadcast=True),
         _probe_v1(V1_MULTICAST_GROUP, timeout, broadcast=False, multicast=True),
         _probe_v2("255.255.255.255", timeout, broadcast=True),
+        discover_ucp_devices(timeout=timeout),
     )
-    return _dedupe(v1_bcast + v1_mcast + v2)
+    return _dedupe(v1_bcast + v1_mcast + v2 + ucp)
 
 
 async def discover_v1(
@@ -513,18 +516,11 @@ async def _probe_ucp(host: str, timeout: float) -> DiscoveredDevice | None:
         return None
     finally:
         await protocol.disconnect()
-    devices = data.get("devices") if status == 200 else None
-    if not devices:
+    if status != 200:
         return None
-    device = (devices[0].get("capability") or {}).get("device") or {}
-    return DiscoveredDevice(
-        ip=host,
-        name=str(device.get("deviceName") or devices[0].get("name") or ""),
-        version="",
-        protocol_version="UCP",
-        serial_number=str(device.get("sn", "")),
-        device_code=str(device.get("deviceCode", "")),
-    )
+    from .ucp_discovery import parse_ucp_identity
+
+    return parse_ucp_identity(data, host)
 
 
 async def identify_host(

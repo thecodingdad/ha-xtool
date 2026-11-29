@@ -731,6 +731,12 @@
       "inkjet_ink_k": {
         "name": "Ink level black"
       },
+      "inkjet_type": {
+        "name": "Ink cartridge type"
+      },
+      "ip_address": {
+        "name": "IP address"
+      },
       "inkjet_sn": {
         "name": "Inkjet head serial"
       },
@@ -898,6 +904,12 @@
     "binary_sensor": {
       "material_loaded": {
         "name": "Material loaded"
+      },
+      "mat_present": {
+        "name": "Mat-present flag"
+      },
+      "material_on_mat": {
+        "name": "Scanning"
       },
       "cover_open": {
         "name": "Cover"

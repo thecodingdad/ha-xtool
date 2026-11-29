@@ -199,7 +199,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: XtoolConfigEntry) -> boo
     # Each model entry already names its concrete protocol_class, so no
     # V1/V2 switching is needed at runtime — the right entry was picked
     # at config-flow validation time.
-    protocol = model.protocol_class(host)
+    protocol = (
+        model.protocol_class(host, expected_serial_number=serial_number or None)
+        if model.protocol_version == "UCP" else model.protocol_class(host)
+    )
     if protocol.PAIRING:
         protocol.pairing_token = entry.data.get(CONF_PAIRING_TOKEN, "")
 

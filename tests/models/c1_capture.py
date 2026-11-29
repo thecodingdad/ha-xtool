@@ -6,12 +6,18 @@ loaded, the print head in slot A and the fine-cut knife in slot B; then
 the lid, the button (pressed, double clicked, held), material fed in
 and the settings from its event stream, and its job list (no job was run). The device id, serial number,
 MAC addresses, Wi-Fi name and addresses are replaced.
+
+The three additional diagnostic getters replay separately captured, curated
+responses from ``c1_diagnostics_capture.json`` (another C1, 2026-11-29).
+This composite transport fixture is not a single-device, single-time snapshot.
 """
 
 from __future__ import annotations
 
 import asyncio
 import copy
+import json
+from pathlib import Path
 from typing import Any
 
 from custom_components.xtool.protocols.ucp.protocol import (
@@ -371,6 +377,7 @@ PAUSE_FINISHED_JOB = {'code': 'failed_precondition',
             'current_state:JOB_SUCCEEDED job_id:a5f3eee2-7e3f-47e5-a34b-0ba52e4c00f3]'}
 
 # (capability, operation) -> result of OrchestratorService/InvokeSync
+DIAGNOSTICS = json.loads(Path(__file__).with_name("c1_diagnostics_capture.json").read_text())
 CAPABILITIES: dict[tuple[str, str], Any] = {
     ("/sys/device/status/main@1", "Get"): STATUS,
     ("/sys/device/summary/main@1", "Get"): SUMMARY,
@@ -378,6 +385,9 @@ CAPABILITIES: dict[tuple[str, str], Any] = {
     ("/core/device/toolhead@1", "GetStatus"): TOOLHEADS,
     ("/dev/net/wlan/main@1", "GetStatus"): WLAN,
     ("/sys/preferences/main@1", "Get"): PREFERENCES,
+    ("/dev/sensor/mat_presence/main@1", "GetStatus"): DIAGNOSTICS["mat"],
+    ("/dev/printing/head/slot_1@1", "GetStatus"): DIAGNOSTICS["head"],
+    ("/dev/printing/head/slot_1@1", "GetInkjetType"): DIAGNOSTICS["type"],
 }
 
 
@@ -414,7 +424,11 @@ class FakeC1(UcpProtocol):
             self.refuse_session = max(0, self.refuse_session - 1)
             return 401, UNAUTHENTICATED
         if path == UCP_LIST_JOBS:
-            return 200, copy.deepcopy(self.jobs)
+            reply = copy.deepcopy(self.jobs)
+            if "status" in body:
+                reply["jobs"] = [job for job in reply["jobs"] if job["status"] == body["status"]]
+                reply["total"] = len(reply["jobs"])
+            return 200, reply
         if path in UCP_JOB_CONTROL.values():
             job = self.jobs["jobs"][0]
             action = next(action for action, method in UCP_JOB_CONTROL.items() if method == path)

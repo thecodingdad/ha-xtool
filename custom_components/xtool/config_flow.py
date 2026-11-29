@@ -109,6 +109,7 @@ class XtoolConfigFlow(ConfigFlow, domain=DOMAIN):
         self._pair_host: str | None = None
         self._pair_model_key: str | None = None
         self._pair_token = ""
+        self._pair_serial: str | None = None
         self._pair_task: asyncio.Task[ConnectionInfo | str] | None = None
         self._pair_result: ConnectionInfo | None = None
         self._pair_error: str | None = None
@@ -410,6 +411,7 @@ class XtoolConfigFlow(ConfigFlow, domain=DOMAIN):
         """The device rejected the stored pairing token — pair again."""
         self._pair_host = entry_data[CONF_HOST]
         self._pair_model_key = entry_data.get("model_key")
+        self._pair_serial = entry_data.get("serial_number") or None
         self._pair_token = ""
         return await self.async_step_pair_confirm()
 
@@ -421,6 +423,7 @@ class XtoolConfigFlow(ConfigFlow, domain=DOMAIN):
         if user_input is not None:
             self._pair_host = user_input[CONF_HOST].strip()
             self._pair_model_key = entry.data.get("model_key")
+            self._pair_serial = entry.data.get("serial_number") or None
             self._pair_token = (
                 "" if user_input.get("pair_again")
                 else entry.data.get(CONF_PAIRING_TOKEN, "")
@@ -492,9 +495,11 @@ class XtoolConfigFlow(ConfigFlow, domain=DOMAIN):
             return await validate_with_model(
                 host, model_id, proto_ver,
                 pairing_token=self._pair_token, pairing_timeout=PAIRING_TIMEOUT,
+                expected_serial_number=self._pair_serial,
             )
         return await validate_connection(
             host, pairing_token=self._pair_token, pairing_timeout=PAIRING_TIMEOUT,
+            expected_serial_number=self._pair_serial,
         )
 
     async def _async_unload_entry_to_pair(self) -> None:
