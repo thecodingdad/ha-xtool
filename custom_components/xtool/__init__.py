@@ -35,7 +35,7 @@ from .const import (
 # Imported the other way round, the family modules ask for XtoolCoordinator
 # before coordinator.py has defined it, and the first import of the package
 # fails (Home Assistant then retries it inside the event loop).
-from .protocols import DEVICE_MODELS, LaserInfo, WSV2Protocol, detect_model, detect_models  # isort: skip
+from .protocols import DEVICE_MODELS, LaserInfo, detect_model, detect_models  # isort: skip
 from .coordinator import XtoolCoordinator  # isort: skip
 from .services import async_setup_services  # isort: skip
 
@@ -199,8 +199,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: XtoolConfigEntry) -> boo
     # Each model entry already names its concrete protocol_class, so no
     # V1/V2 switching is needed at runtime — the right entry was picked
     # at config-flow validation time.
-    protocol = model.protocol_class(host)
-    if isinstance(protocol, WSV2Protocol):
+    protocol = (
+        model.protocol_class(host, expected_serial_number=serial_number or None)
+        if model.protocol_version == "UCP" else model.protocol_class(host)
+    )
+    if protocol.PAIRING:
         protocol.pairing_token = entry.data.get(CONF_PAIRING_TOKEN, "")
 
         def _store_pairing_token(token: str) -> None:

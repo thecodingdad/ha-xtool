@@ -114,6 +114,12 @@
   },
   "entity": {
     "sensor": {
+      "tool_slot_b": {
+        "name": "Werkzeug in Platz B"
+      },
+      "tool_slot_a": {
+        "name": "Werkzeug in Platz A"
+      },
       "accessory_ductfanv3_post_run": {
         "name": "Zeit, die der Inline-Lüfter weiterläuft"
       },
@@ -657,6 +663,12 @@
       "inkjet_ink_k": {
         "name": "Tintenstand Schwarz"
       },
+      "inkjet_type": {
+        "name": "Tintenpatronentyp"
+      },
+      "ip_address": {
+        "name": "IP-Adresse"
+      },
       "inkjet_sn": {
         "name": "Seriennummer Druckkopf"
       },
@@ -884,9 +896,21 @@
       },
       "wifi_channel": {
         "name": "WLAN-Kanal"
+      },
+      "error_code": {
+        "name": "Fehlercode"
       }
     },
     "binary_sensor": {
+      "material_loaded": {
+        "name": "Material eingelegt"
+      },
+      "mat_present": {
+        "name": "Matten-Präsenzsignal"
+      },
+      "material_on_mat": {
+        "name": "Scanvorgang"
+      },
       "cover_open": {
         "name": "Deckel"
       },
@@ -1222,6 +1246,18 @@
       },
       "trial_run_check": {
         "name": "Intelligente Vorlaufprüfung"
+      },
+      "auto_feed": {
+        "name": "Automatischer Einzug"
+      },
+      "ink_pre_print_maintenance": {
+        "name": "Druckkopfpflege vor dem Druck"
+      },
+      "ink_post_print_maintenance": {
+        "name": "Druckkopfpflege nach dem Druck"
+      },
+      "ink_scheduled_maintenance": {
+        "name": "Geplante Druckkopfpflege"
       }
     },
     "number": {
@@ -1512,6 +1548,13 @@
         "state": {
           "off": "Aus",
           "auto": "Auto"
+        }
+      },
+      "scan_precision": {
+        "name": "Scanpräzision",
+        "state": {
+          "300": "300 DPI",
+          "600": "600 DPI"
         }
       }
     },
@@ -1879,6 +1922,15 @@
     },
     "feeder_laser_not_idle": {
       "message": "Das Förderband hat sich nicht bewegt: Der Laser ist nicht bereit."
+    },
+    "no_job_to_pause": {
+      "message": "Es läuft kein Job, der pausiert werden könnte."
+    },
+    "no_job_to_resume": {
+      "message": "Es ist kein Job pausiert, der fortgesetzt werden könnte."
+    },
+    "no_job_to_cancel": {
+      "message": "Es läuft oder wartet kein Job, der abgebrochen werden könnte."
     }
   },
   "selector": {

@@ -81,6 +81,8 @@ from ..base import (
     DeviceInfo,
     FirmwareFile,
     LaserInfo,
+    PairingFailed,
+    PairingRequired,
     XtoolDeviceState,
     XtoolProtocol,
 )
@@ -527,16 +529,12 @@ class WSV2RequestError(RuntimeError):
         self.data = data
 
 
-class WSV2PairingRequired(ConnectionError):
+class WSV2PairingRequired(PairingRequired):
     """The device wants a button press before it accepts this client."""
 
 
-class WSV2PairingFailed(ConnectionError):
+class WSV2PairingFailed(PairingFailed):
     """Pairing ended without a token — ``reason`` is ``timeout`` or ``blocked``."""
-
-    def __init__(self, reason: str) -> None:
-        super().__init__(f"V2 pairing failed: {reason}")
-        self.reason = reason
 
 
 class LiveVideoBusy(RuntimeError):
@@ -674,6 +672,8 @@ class WSV2Protocol(XtoolProtocol):
     queries (``poll_state``) issue a `GET` request and update ``state``
     from the JSON reply.
     """
+
+    PAIRING = True
 
     # Push-cached fields that overrule the poll snapshot when a push
     # has more recent data. Used by both ``poll_state`` (drain at end

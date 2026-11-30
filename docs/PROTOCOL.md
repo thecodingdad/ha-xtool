@@ -36,6 +36,7 @@ USB, `needConnectAlive: false`, no heartbeat).
 | `s1` | `S1` | S1 | bidirectional WebSocket G-code RPC + HTTP fallback | 8081 (WS), 8080 (HTTP) |
 | `d_series` | `V1` (variant) | D1, D1 Pro, D1 Pro 2.0 | HTTP write + read-only status-push WebSocket | 8080 (HTTP), 8081 (WS) |
 | `rest` | `V1` | F1, F1 Ultra, F1 Ultra V2 (GS003), F1 Lite (GS005), F2 (GS006), F2 Ultra (GS004-CLASS-4), F2 Ultra Single (GS007-CLASS-4), F2 Ultra UV (GS009-CLASS-4), M1, M1 Ultra, MetalFab (HJ003), P1, P2, P2S, P3, Apparel Printer (DT001), Apparel Printer Plus (DT003) — V1-firmware path | HTTP REST (JSON) | 8080 (main), 8087 (firmware), 8329 (camera) |
+| `ucp` | `UCP` | C1 (DQ003, cutting plotter with a print head) — see [UCP protocol](#ucp-protocol-c1-dq003) | Connect-RPC (JSON) over HTTPS; unary calls and server streams | 23333 (https) |
 | `ws_v2` | `V2` | V2-firmware line — see [WS-V2 firmware activation thresholds](#ws-v2-firmware-activation-thresholds) below; includes Retail Marker (GS008), F2 Ultra UV Class 1 (GS009-CLASS-1), and M2 (JS002, multi-tool laser + inkjet — see [M2 protocol](#m2-protocol)) all added in Studio v1.7.23; O1 Omni (DT002, UV / DTG printer — see [O1 Omni protocol](#o1-omni-protocol-dt002)); X1 (JS001, see [X1 protocol](#x1-protocol-js001)) | TLS WebSocket request/response API + push events; three concurrent channels (`function=instruction` / `file_stream` / `media_stream`) | 28900 (wss); M2 additionally serves a live camera stream on 8089 |
 
 V1- and V2-firmware lines for the same hardware coexist. Studio's
@@ -3305,6 +3306,200 @@ Studio's X1 extension also handles `/v1/project/peripheral/air-nozzle`,
 move / go-home / measure / leveling / calibration notices and
 `/v1/project/event/firebox-spray`.
 
+
+---
+
+## UCP protocol (C1, DQ003)
+
+The xTool C1 (Studio `deviceCode` `DQ003`, `machineType` `CUTTER`,
+extension `xcs-ext-dq003`) speaks neither V1 nor V2. Studio's
+`ext.json` lists protocol `UCP` with channel `connect-rpc` on port
+23333, `secure: true` and a token exchange. It is
+[Connect-RPC](https://connectrpc.com/docs/protocol) with JSON bodies
+over HTTPS: `POST /ucp.v1.<Service>/<Method>`,
+headers `Content-Type: application/json` and
+`Connect-Protocol-Version: 1`. Server streams use
+`application/connect+json` and the 5-byte Connect envelope (flags,
+length) around each JSON message; flag `0x02` ends the stream.
+The original capability and event observations were captured on a C1 with firmware V0.11.2
+(`/sys/version@1`: `auto-process:V0.11.2+kernel:V01.00.36+schemas:V0.11.1`).
+
+An inspected C1 presents a publicly trusted Let's Encrypt certificate with
+SANs `<serial-lowercase>.xtooldevice.com` and
+`*.<serial-lowercase>.xtooldevice.com`. Connect to its LAN IP while validating
+the normal CA chain and that exact serial-specific hostname. An IP hostname
+mismatch does not mean that the certificate is self-signed. Only anonymous
+initial `ListDevices` discovery may omit verification before the serial is
+known; bind the identity before sending any credentials. A previously stored
+token must use its previously trusted serial, never a replacement learned
+anonymously. Do not follow redirects carrying pairing or session credentials.
+
+The C1 advertises `_ucp._tcp.local.`; its host and WLAN service instances can
+resolve to the same IP. Deduplicate addresses and confirm them with anonymous
+`ListDevices`. The C1 answers no UDP discovery (V1 or V2) and has no other port open
+but 2222 (SSH).
+
+### Identity and pairing
+
+- `DeviceService/ListDevices` `{limit, offset}` needs no token:
+  `{devices: [{id, name, capability: {device: {id, deviceCode, sn,
+  deviceName}}}]}`. `id` is the device id the other calls take.
+- `PairingService/Pair` `{token, client_info}` (Studio sends
+  `client_info: "xToolStudio"` and its stored token, if any) answers
+  `authState`:
+  - `AUTH_STATE_TOKEN_AUTHORIZED` with a permanent `token` and a
+    `sessionToken`: with a stored token this needs no button.
+  - `AUTH_STATE_WAITING_BUTTON_CONFIRM`: the C1 waits for its button.
+    The server stream `PairingService/WatchPairing` (body `{}`, header
+    `x-pair-client`) then sends `WAITING_BUTTON_CONFIRM` and ends with
+    `AUTH_STATE_TOKEN_AUTHORIZED` (the tokens), `AUTH_STATE_TIMEOUT`
+    (15 s after the request) or `AUTH_STATE_DENIED`.
+- Every other call carries `Authorization: Bearer <sessionToken>`;
+  without it the C1 answers HTTP 401 `{code: "unauthenticated",
+  message: "missing authorization header"}`. Studio notes that the
+  session expires (403 `permission_denied`, "7-day limit?") and pairs
+  again silently with the permanent token.
+
+### Readings: capabilities
+
+`DeviceService/GetDeviceCapability` lists 55 capabilities, each with its
+operations. They are called with `OrchestratorService/InvokeSync`
+`{deviceId, capabilityId, operation, params: {}, sync: true}`, which
+answers `{jobId, state: "SUCCEEDED", result}`. The ones read here, as
+Studio's C1 extension reads them:
+
+| Capability | Operation | Result |
+|---|---|---|
+| `/sys/device/status/main@1` | `Get` | `mode`, `sub_mode`, `material_loaded`, `progress` (0-1), `process_type` (`print`, …), `job_id`, `pause_reason`, `error_*` |
+| `/sys/device/summary/main@1` | `Get` | `firmware.package_version`, `identity`, `ink_status.remaining.{c,m,y,k}.{ml,pct}`, `work_heads.slot_{a,b}.type`, `working_statistics` (`job_count`, `working_time_seconds`, `standby_time_seconds`, `last_work_duration_seconds`), `machine_state`, `configs`, `calibration` |
+| `/dev/sensor/lid/main@1` | `GetState` | `{closed, timestamp}` |
+| `/core/device/toolhead@1` | `GetStatus` | `slots: [{slot_id: "A", category: "inkjet", type: 1, type_name: "inkjet", installed}, {slot_id: "B", category: "blade", type: 21, type_name: "fine_cut_knife", installed}]` |
+| `/dev/sensor/mat_presence/main@1` | `GetStatus` | `mat_present`, `material_on_mat`, `sensor_ok`, and left/right/back sensor flags |
+| `/dev/printing/head/slot_1@1` | `GetStatus` | `installed`, `has_cartridge_signal`, `estimate_remaining_{c,m,y,k}_pct` and corresponding `_ml` estimates |
+| `/dev/printing/head/slot_1@1` | `GetInkjetType` | Observed `{inkjet_type: 1, type_name: "pigment"}` |
+| `/dev/net/wlan/main@1` | `GetStatus` | `ssid`, `bssid`, `channel`, `frequency_mhz`, `signal` (dBm), `ip_address` |
+| `/sys/preferences/main@1` | `Get` | every setting by its key (below) |
+| `/sys/preferences/main@1` | `Set` | params `{<key>: <value>}`; answers `{success: true}` |
+
+The explicit status `material_loaded` is separate from raw mat-sensor flags.
+A real loaded mat with material on it returned `material_loaded: true`,
+`mat_present: true` and `material_on_mat: false`. The latter is not established
+as a reliable indication that the mat is empty, nor as a QR-code recognition
+result. These sensor and cartridge getters take empty parameters; do not
+substitute the sensor's `Detect` or `Calibrate` operations for status reads.
+The percentages matched the summary's estimates. Status can include extra
+fields missing from the advertised output schema. Printhead replies also
+contain activation and lot/serial identifiers: retain only necessary fields,
+not whole replies, in logs or shared captures.
+
+Firmware fields describe different layers: on the same C1, `GetDevice`
+reported `firmwareVersion: "1.0.0"` while summary's
+`firmware.package_version` was `V0.11.2`. Compare package versions with package
+versions, not with the generic device-service version.
+
+`mode` as Studio shows it: `idle` and `sleep` idle, `job_ready` ready
+to start, `working` processing, `running` processing when `sub_mode` is
+`processing` and preparing otherwise, `paused` paused. `sub_mode` also
+tells the material: `unloaded`, `loaded`, … Studio reads the job's
+progress from `/core/fabrication/cutting@1 GetProgress` and
+`/core/fabrication/inkjet_processor@1 GetProgress` too.
+
+Placed material starts the automatic feed: mode `running` / `feeding`
+while the C1 draws it in and scans it, then `idle` / `loaded` (mode
+change reasons `feed_start`, `feed_done`; a press of the button during
+the feed: `feed_cancel`, mode `paused`, and the next press feeds it out,
+`feed_out_start`). No job is created for it. Opening the lid wakes the
+C1 from `sleep` (`lid_open`), closing it sends it back (`lid_close`),
+and it falls asleep on its own after `sleep_timeout` (1200 s), also
+while a client follows its events. A client connecting woke it
+(`wss_connect`); reading capabilities does not.
+
+In mode `error`, Studio shows the error by `error_code`, with
+`error_type`, `error_info`, `error_severity` and `error_recoverable`.
+`/sys/error_history/main@1 Get` lists the past errors: `{events:
+[{errorCode, errorType, errorInfo, occurred_at, sequence}]}`, for
+example `ERROR_CODE_DEVICE_HOME_FAULT` (`errorType: limit`, `errorInfo:
+W`) or `ERROR_CODE_DEVICE_MOTION_FAULT` (`over_pos_err`, `X`).
+
+### Settings
+
+`/sys/preferences/main@1 Get` answers about 70 settings, most of them
+calibration. Studio's C1 extension shows these (it falls back to
+`/sys/config/main@1`, which answers the same on V0.11.2):
+
+| Key | Studio | Values |
+|---|---|---|
+| `cis_dpi` | Device settings: scan precision | `300`, `600` |
+| `auto_feed` | Device settings: automatic feed of placed material | bool |
+| `adsorption_mat_auto_control` | Device settings, only with the electrostatic mat | bool |
+| `ink_pre_print_enabled` | Ink maintenance: print head care before printing | bool |
+| `ink_post_print_enabled` | Ink maintenance: … after printing | bool |
+| `ink_scheduled_enabled` | Ink maintenance: … on a schedule (`ink_scheduled_interval_days`) | bool |
+
+Each `Set` is announced as the event `sys.device.preferences@1.Changed`
+with `payload.changes` (`{cis_dpi: 600}`).
+
+### Jobs: `JobServiceV2`
+
+| Method | Request | Answer |
+|---|---|---|
+| `ListJobs` | `{limit, offset, status, deviceId}` | `{jobs, total}`, newest first |
+| `GetJob` | `{jobId}` | the job |
+| `PauseJob` / `ResumeJob` / `CancelJob` | `{jobId}` | the job |
+| `WatchJob` | `{jobId}` | a server stream of the job's events |
+
+A job: `jobId`, `status` (`JOB_QUEUED`, `JOB_RUNNING`, `JOB_PAUSED`,
+`JOB_SUCCEEDED`, `JOB_FAILED`, `JOB_CANCELED`), `progress` (0-1),
+`createdAt`, `startedAt`, `finishedAt`, `plan` (the steps: `intent`
+such as `print` or `fine_cut`, the trait and the artifact),
+`workflowState` (`currentStep`, `totalSteps`, each step's `status`,
+`progress` and `elapsedSec`), `metadata.deviceId` (the serial number)
+and `metadata.origin` (`JOB_ORIGIN_UPPER_COMPUTER` for Studio's). The
+list keeps Studio's calibrations as jobs too. With the device id of
+`ListDevices` as `deviceId`, `ListJobs` answers `{}`. A job in another
+state than the action needs answers HTTP 400 `{code:
+"failed_precondition", message: "[api] JOB_INVALID_STATE_TRANSITION:
+map[attempted_action:pause current_state:JOB_SUCCEEDED job_id:…]"}`.
+Studio pauses, resumes and cancels a job it did not start by its id
+from this list.
+
+Current running or paused records should be queried before historical records
+when selecting a job; a newer queued/history record alone is not proof of the
+currently executing job. Status filters for `JOB_RUNNING` and `JOB_PAUSED`
+were exercised against the device. A later operator-run print-and-cut capture
+retained real `JOB_QUEUED → JOB_RUNNING → JOB_SUCCEEDED` GetJob replies, while
+GetDevice remained idle. Those records establish actual execution, not the
+device-mode/event responses or pause/resume behavior during that job. Live
+job controls and paused-state observations still need hardware validation.
+
+### Events
+
+`EventService/SubscribeEvents` (server stream, filters such as
+`deviceIds`, `topics`, `replayLastN`) sends one event per message, with
+`topic` and, for device traits, `trait.payload`:
+
+| Topic | Payload |
+|---|---|
+| `device.status@1.snapshot` | the status as `Get` reads it |
+| `device.status@1.mode_changed` | `current_mode`, `current_sub_mode`, `previous_mode`, `previous_sub_mode`, `reason` |
+| `sensor.lid@1.LidOpened` / `LidClosed` | `{closed, instance}` |
+| `input.button@1.Pressed` | `{type: "short"}` |
+| `input.button@1.DoubleClicked` | `{}` |
+| `input.button@1.LongPressed` | `{}`, the button held for 3 s (no `Pressed` before it) |
+| `sensor.mat_presence@1.MaterialPlaced` / `MaterialRemoved` / `MatEdgeDetected` | `{y}` |
+| `scanner.cis@1.scan.started` / `scan.completed` / `scan.failed` | the scan of fed material |
+| `motion.axis@1.PositionUpdated` / `HomeStart` / `HomeComplete` / … | the axes |
+| `sys.device.preferences@1.Changed` | `{changes: {<key>: <value>}}` |
+| `capability.operation.completed` | every capability call, with its input and output (base64 JSON) |
+| `system.session@1.Heartbeat` | every few seconds |
+
+While the C1 waited for the button, its mode was `idle` /
+`net_connect_waiting`; the press sent `input.button@1.Pressed` and a
+mode change to `idle` / `unloaded` (`reason: net_connect_key`).
+`GetDeviceCapability` also names the button's `LongPressed5s` and
+`Released`; Studio tells the user to hold the button to cancel a
+measurement and feed the mat out. Held for 3 s while idle without a
+mat, the C1 does nothing visible but sends `LongPressed`.
 
 ---
 
