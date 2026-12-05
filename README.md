@@ -268,7 +268,7 @@ On a laser with several cameras, each camera and its settings have their own dev
 | Camera | Workspace camera of single-camera models (e.g. F1 Ultra V2) |
 | Main camera / Deep camera | **F2 family, MetalFab.** Workspace and close-up camera. On the **F2 Ultra UV** the main camera is straightened with the laser's calibration and the deep camera turned upright (see Perspective) |
 | Overview camera / Close camera | **P family, V1 firmware dual-camera models.** On the **P2** straightened, with crop presets and overlays, see [P2 cameras](#p2-cameras) |
-| Global / Local / Side camera | **M2** (**X1**: Global and Local, the two cameras Studio takes photos with) |
+| Global / Local / Side camera | **M2** (**X1**: Global and Local, the two cameras Studio takes photos with; the Local camera's photos are turned upright, its live video stays on its side, as the laser sends it) |
 | Flame record | Photo of the last flame alarm |
 | Calibration (image) | **F2 Ultra UV** (diagnostic): the main camera photo with Studio's calibration grid |
 

@@ -843,6 +843,22 @@ def rotate_image(jpeg: bytes, degrees: float, width: int = OUTPUT_WIDTH) -> byte
     return out.getvalue()
 
 
+def turn_image(jpeg: bytes, quarter_turns: int) -> bytes:
+    """Return the whole photo turned ``quarter_turns`` times 90°
+    counter-clockwise, as JPEG."""
+    from PIL import Image  # Home Assistant ships Pillow
+
+    turns = {
+        1: Image.Transpose.ROTATE_90,
+        2: Image.Transpose.ROTATE_180,
+        3: Image.Transpose.ROTATE_270,
+    }
+    image = Image.open(io.BytesIO(jpeg)).convert("RGB")
+    out = io.BytesIO()
+    image.transpose(turns[quarter_turns]).save(out, "JPEG", quality=JPEG_QUALITY)
+    return out.getvalue()
+
+
 def perspective_image(
     jpeg: bytes,
     coefficients: tuple[float, ...],
