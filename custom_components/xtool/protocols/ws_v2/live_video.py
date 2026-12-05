@@ -62,6 +62,9 @@ class LiveStreamSource:
         self._server: asyncio.Server | None = None
         self._readers: set[asyncio.Queue[bytes | None]] = set()
         self._pump: asyncio.Task[None] | None = None
+        # The video stopping after its last reader left (it asks the laser
+        # to stop, which takes a moment)
+        self._stopping: asyncio.Task[None] | None = None
 
     @property
     def readers(self) -> int:
@@ -90,7 +93,9 @@ class LiveStreamSource:
         self._readers.add(queue)
         self._readers_changed()
         if self._pump is None or self._pump.done():
-            self._pump = asyncio.create_task(self._run(), name=f"xTool live video {self._name}")
+            self._pump = asyncio.create_task(
+                self._run_after(self._stopping), name=f"xTool live video {self._name}",
+            )
         # Readers send nothing: the read ends when they close
         gone = asyncio.ensure_future(reader.read())
         started = False
@@ -142,12 +147,23 @@ class LiveStreamSource:
         for queue in list(self._readers):
             _end(queue)
 
+    async def _run_after(self, stopping: asyncio.Task[None] | None) -> None:
+        """Run the video once the one still stopping has ended: a reader
+        that comes while the last one's video stops would otherwise ask the
+        laser for the camera that is still live, be refused and closed."""
+        if stopping is not None:
+            await asyncio.wait({stopping})
+        await self._run()
+
     async def _stop_pump(self) -> None:
         pump, self._pump = self._pump, None
         if pump is not None and not pump.done():
+            self._stopping = pump
             pump.cancel()
             with contextlib.suppress(asyncio.CancelledError):
                 await pump
+            if self._stopping is pump:
+                self._stopping = None
 
     def _readers_changed(self) -> None:
         if self._on_readers is not None:
