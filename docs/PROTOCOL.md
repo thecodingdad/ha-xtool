@@ -3300,6 +3300,11 @@ second (about 1 MB/s), near 1920 × 1080 at about 10.
 One camera at a time: the X1 takes one media socket per client
 session, and a second one closes the first.
 
+The media socket needs the heartbeat as well (`/v1/user/ping` every
+3 s, as on the instruction socket; Studio sends it on all three): the
+X1 closes a media socket that sends nothing about a minute after it
+opened, and the video ends with it.
+
 Studio's X1 extension also handles `/v1/project/peripheral/air-nozzle`,
 `/v1/project/device/feeder`, the print-head and backplate reports, the
 move / go-home / measure / leveling / calibration notices and
