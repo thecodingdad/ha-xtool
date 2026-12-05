@@ -1083,12 +1083,15 @@ async def test_a_damaged_accessory_download_is_not_uploaded() -> None:
 
 # --- Live video: the X1's H.264, handed to Home Assistant's stream ---------
 
-# Access units as the X1 sends them (Annex B): SPS and PPS, an IDR
-# slice, P slices; the last byte tells equal units apart.
+# Access units as the X1 sends them (Annex B): SPS and PPS once, in a
+# unit of their own, then IDR slices without them and P slices between;
+# the last byte tells equal units apart.
 _SPS = b"\x00\x00\x00\x01\x67\x64\x00\x28\x00\x00\x00\x01\x68\xee\x3c\x80"
 _IDR = b"\x00\x00\x00\x01\x65\x88\x84\x00"
 _P = b"\x00\x00\x00\x01\x41\x9a\x02\x00"
-H264 = [_SPS, _IDR, _P + b"\x01", _P + b"\x02", _SPS, _IDR + b"\x03", _P + b"\x04"]
+H264 = [_SPS, _IDR, _P + b"\x01", _P + b"\x02", _IDR + b"\x03", _P + b"\x04"]
+# The same video as the stream source serves it: every IDR with the SPS and PPS
+SERVED = [_SPS + _IDR, _P + b"\x01", _P + b"\x02", _SPS + _IDR + b"\x03", _P + b"\x04"]
 
 
 def _media_frame(payload: bytes) -> bytes:
@@ -1229,14 +1232,15 @@ async def _until(check, timeout: float = 2.0) -> None:
             await asyncio.sleep(0.01)
 
 
-async def test_the_stream_source_passes_the_video_on_unchanged(socket_enabled) -> None:
-    """Home Assistant's stream reads the laser's H.264 byte for byte; it stops when the reader leaves."""
+async def test_the_stream_source_sends_every_idr_with_the_sps_and_pps(socket_enabled) -> None:
+    """Home Assistant's stream reads the laser's H.264, every IDR with the SPS and PPS
+    (go2rtc takes only an SPS as the start of a key frame); it stops when the reader leaves."""
     video = _Video()
     source = LiveStreamSource(video.open, "far camera")
     reader, writer = await _connect(source)
     for unit in H264:
         video.units.put_nowait(unit)
-    expected = b"".join(H264)
+    expected = b"".join(SERVED)
     assert await asyncio.wait_for(reader.readexactly(len(expected)), 2) == expected
     assert (video.opened, source.readers) == (1, 1)
     writer.close()
@@ -1246,21 +1250,22 @@ async def test_the_stream_source_passes_the_video_on_unchanged(socket_enabled) -
 
 
 async def test_a_second_reader_starts_at_a_key_frame(socket_enabled) -> None:
-    """One video for every reader; one that joins late skips to the next SPS or IDR."""
+    """One video for every reader; one that joins late skips to the next IDR,
+    which comes with the SPS and PPS the laser sent only at the start."""
     video = _Video()
     source = LiveStreamSource(video.open, "far camera")
     first, first_writer = await _connect(source)
     for unit in H264[:3]:
         video.units.put_nowait(unit)
-    await asyncio.wait_for(first.readexactly(len(b"".join(H264[:3]))), 2)
+    await asyncio.wait_for(first.readexactly(len(b"".join(SERVED[:2]))), 2)
     second, second_writer = await _connect(source)
     await _until(lambda: source.readers == 2)
     for unit in H264[3:]:
         video.units.put_nowait(unit)
-    rest = b"".join(H264[3:])
+    rest = b"".join(SERVED[2:])
     assert await asyncio.wait_for(first.readexactly(len(rest)), 2) == rest
-    # H264[3] is a P slice: the second reader starts at the SPS after it
-    from_key = b"".join(H264[4:])
+    # SERVED[2] is a P slice: the second reader starts at the IDR after it
+    from_key = b"".join(SERVED[3:])
     assert await asyncio.wait_for(second.readexactly(len(from_key)), 2) == from_key
     assert video.opened == 1
     first_writer.close()

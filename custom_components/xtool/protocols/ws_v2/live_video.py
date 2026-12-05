@@ -6,6 +6,13 @@ The laser sends H.264 (Annex B) on its ``media_stream`` socket.
 stream integration (HLS) and go2rtc (WebRTC) read it there and only
 repackage it, nothing is decoded. Every reader gets the same video; it
 starts with the first reader and stops after the last.
+
+The laser sends its SPS and PPS once, in a unit of their own before the
+first IDR, and the later IDRs without them. The source sends them with
+every IDR instead: a reader that joins a running video can then start
+at its next IDR, and go2rtc, which only takes an SPS as the start of a
+key frame, does not join an IDR to the P frame before it (so a browser
+gets no key frame over WebRTC and shows nothing).
 """
 
 from __future__ import annotations
@@ -17,8 +24,10 @@ from collections.abc import AsyncIterator, Callable
 
 _LOGGER = logging.getLogger(__name__)
 
-# NAL unit types a decoder can start at: an SPS (7) or an IDR slice (5)
-_START_NAL_TYPES = frozenset((5, 7))
+_NAL_IDR = 5
+_NAL_SPS = 7
+# NAL unit types a decoder can start at: an SPS or an IDR slice
+_START_NAL_TYPES = frozenset((_NAL_IDR, _NAL_SPS))
 # Access units a reader may fall behind (a few seconds of video) before
 # its connection is closed; it then connects again and starts afresh.
 _READER_BACKLOG = 64
@@ -28,22 +37,28 @@ class LiveVideoTakenOver(Exception):
     """Another camera of the laser went live: this one's video ended."""
 
 
-def starts_stream(unit: bytes) -> bool:
-    """True when a decoder can start at this access unit (an SPS or IDR in it)."""
+def nal_types(unit: bytes) -> set[int]:
+    """The types of the NAL units in an access unit (Annex B)."""
+    types: set[int] = set()
     index = unit.find(b"\x00\x00\x01")
     while index != -1 and index + 3 < len(unit):
-        if unit[index + 3] & 0x1F in _START_NAL_TYPES:
-            return True
+        types.add(unit[index + 3] & 0x1F)
         index = unit.find(b"\x00\x00\x01", index + 3)
-    return False
+    return types
+
+
+def starts_stream(unit: bytes) -> bool:
+    """True when a decoder can start at this access unit (an SPS or IDR in it)."""
+    return not _START_NAL_TYPES.isdisjoint(nal_types(unit))
 
 
 class LiveStreamSource:
     """One camera's live video on ``tcp://127.0.0.1:<port>``.
 
     ``video`` opens the laser's video (an iterator of H.264 access
-    units, closed to stop it). A reader that joins while the video
-    runs gets it from the next access unit a decoder can start at.
+    units, closed to stop it). Every IDR goes out with the newest SPS
+    and PPS. A reader that joins while the video runs gets it from the
+    next access unit a decoder can start at.
     ``on_readers`` is called whenever the number of readers changes,
     ``on_taken_over`` when another camera took the laser's video over.
     """
@@ -123,9 +138,17 @@ class LiveStreamSource:
                 await writer.wait_closed()
 
     async def _run(self) -> None:
+        parameter_sets = b""
         try:
             async with contextlib.aclosing(self._video()) as units:
                 async for data in units:
+                    types = nal_types(data)
+                    if _NAL_SPS in types and _NAL_IDR not in types:
+                        # Sent with the IDR that follows, and every later one
+                        parameter_sets = data
+                        continue
+                    if _NAL_IDR in types and _NAL_SPS not in types:
+                        data = parameter_sets + data
                     for queue in list(self._readers):
                         if queue.full():
                             _LOGGER.debug("Live video %s: a reader fell behind", self._name)
