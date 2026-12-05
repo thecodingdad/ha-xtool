@@ -1100,12 +1100,14 @@ def _media_frame(payload: bytes) -> bytes:
 
 
 class _MediaSocket:
-    """Sends its messages; with ``stay_open`` it then waits until closed."""
+    """Sends its messages; with ``stay_open`` it then waits until closed.
+    Keeps what it is sent."""
 
     def __init__(self, messages: list[bytes], stay_open: bool = False) -> None:
         self._messages = messages
         self._stay_open = stay_open
         self._closed = asyncio.Event()
+        self.sent: list[bytes] = []
 
     async def __aenter__(self):
         return self
@@ -1113,8 +1115,15 @@ class _MediaSocket:
     async def __aexit__(self, *exc) -> bool:
         return False
 
+    @property
+    def closed(self) -> bool:
+        return self._closed.is_set()
+
     async def close(self) -> None:
         self._closed.set()
+
+    async def send_bytes(self, data: bytes) -> None:
+        self.sent.append(data)
 
     async def __aiter__(self):
         import aiohttp
@@ -1134,10 +1143,12 @@ class _MediaSession:
         self.messages = messages
         self.stay_open = stay_open
         self.urls: list[str] = []
+        self.sockets: list[_MediaSocket] = []
 
     def ws_connect(self, url: str, **kwargs) -> _MediaSocket:
         self.urls.append(url)
-        return _MediaSocket(self.messages, self.stay_open)
+        self.sockets.append(_MediaSocket(self.messages, self.stay_open))
+        return self.sockets[-1]
 
 
 @pytest.mark.parametrize(("camera", "stream_byte"), [("far", b"\x00"), ("near", b"\x01")])
@@ -1154,6 +1165,30 @@ async def test_live_video_yields_the_h264_the_x1_sends(camera: str, stream_byte:
         ({"name": camera, "action": "start"}, None),
         ({"name": camera, "action": "stop"}, None),
     ]
+
+
+async def test_the_media_socket_gets_studios_heartbeat() -> None:
+    """Studio pings on all three sockets; the X1 closes a media socket that sends
+    nothing after about a minute, which ended the live video every minute."""
+    import json
+
+    from custom_components.xtool.protocols.ws_v2 import protocol as ws_v2
+
+    protocol = _protocol()
+    protocol._session = _MediaSession([_media_frame(b"\x00" + unit) for unit in H264], stay_open=True)
+    with patch.object(ws_v2, "WSV2_HEARTBEAT_SECONDS", 0.01):
+        video = protocol.live_video("far")
+        assert await video.__anext__() == H264[0]
+        socket = protocol._session.sockets[0]
+        await _until(lambda: len(socket.sent) >= 2)
+        frames, _ = ws_v2._decode_frames(socket.sent[0])
+        ping = json.loads(frames[0][1])
+        assert (ping["url"], ping["transactionId"]) == ("/v1/user/ping", ws_v2.WSV2_PING_TRANSACTION_ID)
+        await video.aclose()
+        sent = len(socket.sent)
+        await asyncio.sleep(0.05)
+    # The heartbeat ends with the video
+    assert len(socket.sent) == sent
 
 
 async def test_a_camera_going_live_takes_over() -> None:
