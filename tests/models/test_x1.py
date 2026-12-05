@@ -1271,6 +1271,49 @@ async def test_a_second_reader_starts_at_a_key_frame(socket_enabled) -> None:
     await source.close()
 
 
+class _OneVideoAtATime(_Video):
+    """As the laser and live_video(): the camera's video is refused while
+    the last one still stops, which takes a moment."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.running = False
+
+    async def open(self) -> AsyncIterator[bytes]:
+        if self.running:
+            raise LiveVideoBusy("far")
+        self.running = True
+        self.opened += 1
+        try:
+            while True:
+                yield await self.units.get()
+        finally:
+            await asyncio.sleep(0.2)  # camera/live stop
+            self.running = False
+            self.closed += 1
+
+
+async def test_a_reader_right_after_the_last_one_gets_the_video(socket_enabled) -> None:
+    """A reader that comes while the last one's video still stops gets the
+    video once it has stopped, instead of being closed at once."""
+    key = _SPS + _IDR  # a key frame, with its SPS and PPS
+    video = _OneVideoAtATime()
+    source = LiveStreamSource(video.open, "far camera")
+    first, first_writer = await _connect(source)
+    video.units.put_nowait(key)
+    await asyncio.wait_for(first.readexactly(len(key)), 2)
+    first_writer.close()
+    await _until(lambda: source.readers == 0)
+    second, second_writer = await _connect(source)
+    await _until(lambda: video.opened == 2)
+    video.units.put_nowait(key + b"\x05")
+    assert await asyncio.wait_for(second.readexactly(len(key) + 1), 2) == key + b"\x05"
+    assert video.closed == 1
+    second_writer.close()
+    await _until(lambda: video.closed == 2)
+    await source.close()
+
+
 async def test_readers_end_when_the_video_ends(socket_enabled) -> None:
     """The laser gone: the readers are closed and may connect again."""
 
