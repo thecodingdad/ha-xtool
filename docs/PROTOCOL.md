@@ -37,6 +37,7 @@ USB, `needConnectAlive: false`, no heartbeat).
 | `d_series` | `V1` (variant) | D1, D1 Pro, D1 Pro 2.0 | HTTP write + read-only status-push WebSocket | 8080 (HTTP), 8081 (WS) |
 | `rest` | `V1` | F1, F1 Ultra, F1 Ultra V2 (GS003), F1 Lite (GS005), F2 (GS006), F2 Ultra (GS004-CLASS-4), F2 Ultra Single (GS007-CLASS-4), F2 Ultra UV (GS009-CLASS-4), M1, M1 Ultra, MetalFab (HJ003), P1, P2, P2S, P3, Apparel Printer (DT001), Apparel Printer Plus (DT003) — V1-firmware path | HTTP REST (JSON) | 8080 (main), 8087 (firmware), 8329 (camera) |
 | `ws_v2` | `V2` | V2-firmware line — see [WS-V2 firmware activation thresholds](#ws-v2-firmware-activation-thresholds) below; includes Retail Marker (GS008), F2 Ultra UV Class 1 (GS009-CLASS-1), and M2 (JS002, multi-tool laser + inkjet — see [M2 protocol](#m2-protocol)) all added in Studio v1.7.23; O1 Omni (DT002, UV / DTG printer — see [O1 Omni protocol](#o1-omni-protocol-dt002)); X1 (JS001, see [X1 protocol](#x1-protocol-js001)) | TLS WebSocket request/response API + push events; three concurrent channels (`function=instruction` / `file_stream` / `media_stream`) | 28900 (wss); M2 additionally serves a live camera stream on 8089 |
+| `ucp` | `UCP` | C1 (DQ003) | Connect-RPC: JSON over HTTPS | 23333 |
 
 V1- and V2-firmware lines for the same hardware coexist. Studio's
 discover worker tells them apart by the reply alone: the encrypted V2
@@ -1829,6 +1830,72 @@ Measured examples (F2 Ultra UV, firmware 40.130.023.00.ht5):
 
 
 ---
+
+## UCP protocol (C1, DQ003)
+
+Without a session, `ListDevices` still answers (HTTP 200) with the
+device `id`, `name` and `capability.device.sn` only; status and firmware
+need the session token. The C1 answers no unicast UDP discovery probe,
+so this is how a client learns its name at a known address.
+
+Studio's C1 extension (`ext.json`: device code `DQ003`, `machineType`
+`CUTTER`) names the protocol `UCP` and connects with `channelType:
+"connect-rpc"`, port 23333, `secure: true`. The device serves
+[Connect-RPC](https://connectrpc.com/docs/protocol/) over HTTPS with a
+self-signed certificate. Every unary call is `POST
+https://<host>:23333/ucp.v1.<Service>/<Method>` with
+`Content-Type: application/json`, `Connect-Protocol-Version: 1` and a
+JSON body (proto3 JSON, camelCase field names); Studio itself sends
+the binary form. Errors come back as HTTP 4xx with
+`{"code": "<connect code>", "message": …}`.
+
+### Pairing and sessions
+
+| Request | Body | Reply |
+|---|---|---|
+| `GET /healthz` | — | `{"status":"ok"}`, no token needed |
+| `POST /ucp.v1.PairingService/Pair` | `{"client_info": "<client name>", "token": "<permanent token>"?}` | `{"authState", "token", "sessionToken", "message"}` |
+| `POST /ucp.v1.PairingService/WatchPairing` | server stream, request body `{}` in a Connect envelope, `Content-Type: application/connect+json`, header `x-pair-client: <client name>` | envelopes of `{"authState", "message", "token"?, "sessionToken"?}` |
+
+`authState` is `AUTH_STATE_TOKEN_AUTHORIZED` (a known token, or the
+button was pressed: `token` is the permanent token, prefix `xk_`,
+`sessionToken` the session, prefix `xks_`),
+`AUTH_STATE_WAITING_BUTTON_CONFIRM` (call `WatchPairing` and wait for
+the press), `AUTH_STATE_TIMEOUT` (the C1 waits about 30 s) or
+`AUTH_STATE_DENIED` (another client took the pairing). Every other
+call carries `Authorization: Bearer <sessionToken>`; without it the
+device answers `401 unauthenticated`. Sessions end after 7 days
+(`403 permission_denied`, as Studio logs it); `Pair` with the
+permanent token opens a new one without a button press. Studio keeps
+the permanent token per serial number and syncs it to the xTool
+account.
+
+### Read routes
+
+| Method | Body | Reply |
+|---|---|---|
+| `DeviceService/ListDevices` | `{"limit", "offset", "readMask"?}` | `{"devices": [Device], "total"}`. Without a token: `id`, `name`, `capability.device` (`deviceCode`, `sn`, `deviceName`) only. With `readMask` (a comma-separated FieldMask, e.g. `id,name,status,firmwareVersion,capability.device.sn`) only those fields; the full record carries the capability spec bundles (tens of kB) |
+| `DeviceService/GetDevice` | `{"deviceId"}` | `Device` (ignores `readMask`) |
+| `JobServiceV2/ListJobs` | `{"limit", "offset", "status"?, "deviceId"?}` | `{"jobs": [JobV2]}`, newest first; `status` filters, e.g. `JOB_RUNNING` |
+| `SystemMonitorService/GetSystemStats` | `{}` | memory, disk, Go runtime and job counts of the device's service |
+
+`Device.status`: `DEVICE_STATUS_IDLE`, `_BUSY`, `_OFFLINE`,
+`_MAINTENANCE`. `Device.type` reads `DEVICE_TYPE_LASER` on the C1.
+
+`JobV2`: `jobId`, `status` (`JOB_QUEUED`, `JOB_RUNNING`, `JOB_PAUSED`,
+`JOB_SUCCEEDED`, `JOB_FAILED`, `JOB_CANCELED`), `progress` (0 to 1),
+`createdAt` / `startedAt` / `finishedAt` (RFC 3339 with nanoseconds),
+`error` (`{domain, code}`), `pauseReason` (`PAUSE_REASON_USER`,
+`_SAFETY`, `_TOOL_CHANGE`, `_FOIL_CHANGE`, `_OTHER`), `plan.steps[]`
+(the cut parameters per step, e.g. `intent: "fine_cut"`,
+`processingType: "DQ_FINE_CUT"`) and `workflowState.steps[]` (`status`
+`STEP_*`, `progress`, `elapsedSec`).
+
+Studio's services further include `JobServiceV2` (`SubmitJob`,
+`CancelJob`, `PauseJob`, `ResumeJob`, `StartJob`, `WatchJob` stream),
+`EventService/SubscribeEvents`, `TreeService`, `OrchestratorService`,
+`ArtifactService` (uploads), `StreamingService` and
+`WebRTCSignalingService` (camera).
 
 ## BT accessory subsystem
 

@@ -134,6 +134,10 @@ def no_address_search_on_the_network(monkeypatch):
         monkeypatch.setattr(discovery, "discover_v1", AsyncMock(return_value=[]))
     # A V1 entry asks discovery whether its laser has V2 firmware now
     monkeypatch.setattr(discovery, "identify_host", AsyncMock(return_value=None))
+    # Without a UDP reply, validation asks the address for UCP (C1)
+    from custom_components.xtool.protocols.ucp.protocol import UcpProtocol
+
+    monkeypatch.setattr(UcpProtocol, "identify", AsyncMock(return_value=None))
 
 
 @pytest.fixture

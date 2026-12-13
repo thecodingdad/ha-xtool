@@ -21,7 +21,7 @@
       },
       "pair_confirm": {
         "title": "Mit dem Gerät koppeln",
-        "description": "Das Gerät unter {host} akzeptiert nur gekoppelte Clients (neuere V2-Firmware, z. B. M2 40.141.012.01.ht05).\n\nKlicke auf **Absenden** und drücke dann die Taste am Gerät, sobald es die Verbindung bestätigen möchte."
+        "description": "Das Gerät unter {host} akzeptiert nur gekoppelte Clients (neuere V2-Firmware wie M2 40.141.012.01.ht05, oder der C1).\n\nKlicke auf **Absenden** und drücke dann die Taste am Gerät, sobald es die Verbindung bestätigen möchte."
       },
       "reconfigure": {
         "title": "xTool-Gerät neu konfigurieren",

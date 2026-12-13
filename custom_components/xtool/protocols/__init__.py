@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 
-from ..discovery import identify_host
+from ..discovery import DiscoveredDevice, identify_host
 from .base import (
     ConnectionInfo,
     DeviceInfo,
@@ -40,6 +40,7 @@ from .rest import (
     XTOOL_P3,
 )
 from .s1 import S1Protocol, XTOOL_S1
+from .ucp import UcpProtocol, XTOOL_C1
 from .ws_v2 import (
     WSV2_MODELS,
     WSV2PairingFailed,
@@ -69,6 +70,7 @@ _ALL_MODELS: tuple[XtoolDeviceModel, ...] = (
     XTOOL_P1, XTOOL_P2, XTOOL_P2S, XTOOL_P3,
     XTOOL_APPAREL_PRINTER, XTOOL_APPAREL_PRINTER_PLUS,
     *WSV2_MODELS,
+    XTOOL_C1,
 )
 
 
@@ -125,9 +127,10 @@ VALIDATION_ERROR_PAIRING_BLOCKED = "pairing_blocked"
 async def _connect_for_validation(
     protocol: XtoolProtocol, pairing_token: str, pairing_timeout: float | None,
 ) -> None:
-    """Connect; WS-V2 presents the stored token and, when ``pairing_timeout``
-    is set, waits that long for a button press if the device asks for one."""
-    if isinstance(protocol, WSV2Protocol):
+    """Connect; WS-V2 and UCP present the stored token and, when
+    ``pairing_timeout`` is set, wait that long for a button press if the
+    device asks for one."""
+    if isinstance(protocol, (WSV2Protocol, UcpProtocol)):
         protocol.pairing_token = pairing_token
         if pairing_timeout is not None:
             await protocol.pair(pairing_timeout)
@@ -143,6 +146,21 @@ def _pairing_error(err: Exception) -> str | None:
             return VALIDATION_ERROR_PAIRING_BLOCKED
         return VALIDATION_ERROR_PAIRING_TIMEOUT
     return None
+
+
+async def _identify_ucp(host: str) -> DiscoveredDevice | None:
+    """Name a device that answers UCP (Connect-RPC on port 23333)."""
+    device = await UcpProtocol(host).identify()
+    if not device or not device.get("name"):
+        return None
+    sn = (((device.get("capability") or {}).get("device") or {}).get("sn")) or ""
+    return DiscoveredDevice(
+        ip=host,
+        name=str(device["name"]),
+        version=str(device.get("firmwareVersion", "")),
+        protocol_version="UCP",
+        serial_number=str(sn),
+    )
 
 
 async def validate_connection(
@@ -164,6 +182,9 @@ async def validate_connection(
     aborted with a precise hint to the user.
     """
     discovered = await identify_host(host)
+    if discovered is None or not discovered.name:
+        # UCP devices (C1) answer no UDP probe on a unicast address.
+        discovered = await _identify_ucp(host) or discovered
     if discovered is None or not discovered.name:
         _LOGGER.debug("No UDP reply from %s — cannot identify device", host)
         return VALIDATION_ERROR_UDP_NO_REPLY
@@ -189,6 +210,9 @@ async def validate_connection(
         chosen = v2_candidate or v1_candidate
     else:
         chosen = v1_candidate or v2_candidate
+    # A model on another protocol line (UCP) answers discovery like a V2
+    # laser but talks only its own protocol.
+    chosen = chosen or candidates[0]
     if chosen is not None:
         _LOGGER.info(
             "xTool %s at %s answered the %s discovery — using %s",
@@ -350,6 +374,7 @@ __all__ = [
     "LaserInfo",
     "RestProtocol",
     "S1Protocol",
+    "UcpProtocol",
     "WSV2Protocol",
     "XtoolDeviceModel",
     "XtoolDeviceState",

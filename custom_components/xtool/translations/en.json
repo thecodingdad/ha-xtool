@@ -21,7 +21,7 @@
       },
       "pair_confirm": {
         "title": "Pair with the device",
-        "description": "The device at {host} only accepts paired clients (newer V2 firmware, e.g. M2 40.141.012.01.ht05).\n\nClick **Submit**, then press the button on the device when it asks you to confirm the connection."
+        "description": "The device at {host} only accepts paired clients (newer V2 firmware such as M2 40.141.012.01.ht05, or the C1).\n\nClick **Submit**, then press the button on the device when it asks you to confirm the connection."
       },
       "reconfigure": {
         "title": "Reconfigure xTool device",
