@@ -2940,6 +2940,10 @@ V2 encrypted discovery answers with `deviceCode:"DT002"`,
 `platformVersion:"2.0"`, `firmwareVersion:"40.101.013.01.ht1"` and a
 `wifiSignal` field. `DT002` / `Omni Printer O1` identify the device.
 
+Firmware `40.101.015.01.ht9` enforces pairing: a client without a
+token gets `406 need button confirm` on `/v1/user/parity` until the
+button on the printer is pressed.
+
 ### Read routes
 
 All are frames on the instruction channel (`method:"GET"`).
@@ -3016,8 +3020,12 @@ automatic when `clean/start` follows within ~2 s.
 
 ### Write surface
 
-As Studio's DT002 extension v0.7.5 sends them; not yet confirmed
-against a printer.
+As Studio's DT002 extension v0.7.5 sends them. Confirmed on firmware
+`40.101.015.01.ht9`: the fill light on / off, `airPurifierSpeed`, and
+reading them back from `GET /v1/project/device/fill-light` and
+`/v1/project/device/config/all`. The job controls, wake-up,
+`beepEnable` and `fillLightAutoOffTime` are not yet confirmed against
+a printer.
 
 | Request | Body / params | Studio |
 |---|---|---|
