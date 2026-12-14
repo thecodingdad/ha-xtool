@@ -1222,6 +1222,9 @@
       },
       "trial_run_check": {
         "name": "Smart trial run check"
+      },
+      "air_purifier": {
+        "name": "Air purifier"
       }
     },
     "number": {
@@ -1628,6 +1631,21 @@
       },
       "sync_blade": {
         "name": "Sync blade"
+      },
+      "pause_print": {
+        "name": "Pause print"
+      },
+      "resume_print": {
+        "name": "Resume print"
+      },
+      "start_print": {
+        "name": "Start print"
+      },
+      "cancel_print": {
+        "name": "Cancel print"
+      },
+      "wake_up": {
+        "name": "Wake up"
       }
     },
     "image": {
@@ -1879,6 +1897,9 @@
     },
     "feeder_laser_not_idle": {
       "message": "The feeder did not move: the laser is not idle."
+    },
+    "no_print_job": {
+      "message": "There is no print job to cancel."
     }
   },
   "selector": {

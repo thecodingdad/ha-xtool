@@ -340,6 +340,10 @@ class XtoolDeviceModel:
     # WS-V2: working time only, from machineInfo's ``worktime`` (F2
     # Ultra UV; its statistics carry no time)
     has_machine_info_worktime: bool = False
+    # O1 Omni: Studio's print controls (pause / resume / start / cancel,
+    # wake up), the fill light and the printer settings Studio's device
+    # panel writes (beep, air purifier, fill-light auto-off).
+    has_print_controls: bool = False
     # Hides the shared WS-V2 controls (Beep + Cover-check switches,
     # exhaust post-run Number, Pause / Resume / Cancel buttons) on
     # models whose write surface differs and isn't verified yet.
@@ -595,6 +599,10 @@ class XtoolDeviceState:
     queued_jobs: int | None = None
     air_purifier_runtime_seconds: int | None = None
     uv_lamp_runtime_seconds: int | None = None
+    fill_light_on: bool | None = None
+    # 0 = the fill light stays on
+    fill_light_auto_off_seconds: int | None = None
+    air_purifier_on: bool | None = None
 
     # REST IR LEDs
     ir_led_close: bool = False

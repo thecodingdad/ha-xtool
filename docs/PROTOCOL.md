@@ -3016,12 +3016,20 @@ automatic when `clean/start` follows within ~2 s.
 
 ### Write surface
 
-Not verified on hardware yet. The bundle drives jobs through
-`/v1/project/device/control` (POST, `action`), config through
-`PUT /v1/platform/device/config`, the fill light through
-`POST /v1/project/device/fill-light`, and exposes maintenance routes
-(`/v1/project/maintain/*`, pumps, `/v1/project/debug/mcode`) that
-should not be automated.
+As Studio's DT002 extension v0.7.5 sends them; not yet confirmed
+against a printer.
+
+| Request | Body / params | Studio |
+|---|---|---|
+| POST `/v1/project/device/control?action=<PAUSE\|RESUME\|START>` | — | `processingControl`: pause, continue a paused job, start a job that waits on the printer (`WorkReady`) |
+| POST `/v1/project/task/cancel` | `{id}` — the task's `id` from `/v1/project/task/list` | `cancelTask`; Studio's way to stop the running job |
+| POST `/v1/project/device/fill-light` | `{action:"on"\|"off"}` | `setLightState`. The light has no brightness setting in Studio; the O1 pushes no change |
+| GET `/v1/project/sleep-wakeup` | — | `deviceWakeup`, sent on every connect |
+| PUT `/v1/platform/device/config` | flat `{key: value}`, booleans as booleans | `setConfigs`. Studio's device panel writes `beepEnable` (bool), `airPurifierSpeed` (500 on, 0 off), `fillLightAutoOffTime` (seconds; 0 = always on, Studio offers 1-600 min) and `offlinePrintEnable` (bool). `/v1/project/device/config/all` reads them back |
+
+The bundle also exposes maintenance routes (`/v1/project/maintain/*`,
+pumps, print-head cooling, `/v1/project/debug/mcode`) that should not be
+automated.
 
 
 ## X1 protocol (JS001)

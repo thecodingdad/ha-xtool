@@ -51,8 +51,10 @@ short head clean (``WorkPause`` → ``Clean`` → ``WorkPause`` →
 :attr:`XtoolStatus.CLEANING` so those maintenance pauses do not read as
 user pauses.
 
-This first iteration is read-only: no config writes, job control or
-firmware flashing.
+Writes follow Studio's DT002 extension v0.7.5: job control on
+``/v1/project/device/control``, cancelling on ``/v1/project/task/cancel``,
+the fill light, waking up and the settings of Studio's device panel.
+No firmware flashing.
 """
 
 from __future__ import annotations
@@ -80,6 +82,14 @@ DT002_PATH_TEMP_HUMIDITY = "/v1/project/device/temp-humity"
 DT002_PATH_PRINTER_HEAD = "/v1/project/device/printer-head-param"
 DT002_PATH_TASK_LIST = "/v1/project/task/list"
 DT002_PATH_CONFIG_ALL = "/v1/project/device/config/all"
+DT002_PATH_FILL_LIGHT = "/v1/project/device/fill-light"
+
+# Write routes (Studio's processingControl / cancelTask / setFillLight /
+# deviceWakeup / setConfigs).
+DT002_PATH_CONTROL = "/v1/project/device/control"
+DT002_PATH_TASK_CANCEL = "/v1/project/task/cancel"
+DT002_PATH_WAKE_UP = "/v1/project/sleep-wakeup"
+DT002_PATH_CONFIG = "/v1/platform/device/config"
 
 # Push routing keys.
 DT002_PUSH_STATE = "/v1/platform/device/state"
@@ -140,6 +150,17 @@ _PROCESS_ACTION_EVENTS: dict[str, str] = {
 _AUTO_CLEAN_GRACE_SECONDS = 2.0
 DT002_PUSH_CLEAN_START = "/v1/project/clean/start"
 
+# Job actions → Studio's ``processingControl`` actions. ``start`` begins
+# a job that waits on the printer (``WorkReady``).
+_DT002_JOB_ACTIONS: dict[str, str] = {
+    "pause": "PAUSE",
+    "resume": "RESUME",
+    "start": "START",
+}
+
+# Studio's air purifier switch writes this speed for on, 0 for off.
+DT002_AIR_PURIFIER_ON_SPEED = 500
+
 # Cartridge colour codes: ``serial[6:8]`` = <ink type><colour>.
 _INK_TYPE_NAMES: dict[str, str] = {"U": "UV", "D": "DTG"}
 _INK_COLOUR_NAMES: dict[str, str] = {
@@ -195,7 +216,8 @@ class DT002WSV2Protocol(WSV2Protocol):
         "print_head_temperatures", "active_alarms",
         "job_name", "job_progress", "job_time_remaining",
         "queued_jobs", "air_purifier_runtime_seconds",
-        "uv_lamp_runtime_seconds",
+        "uv_lamp_runtime_seconds", "fill_light_on",
+        "fill_light_auto_off_seconds", "air_purifier_on",
     )
 
     def __init__(self, host: str, port: int | None = None) -> None:
@@ -315,6 +337,11 @@ class DT002WSV2Protocol(WSV2Protocol):
         peripherals = await self._get(DT002_PATH_PERIPHERAL_STATUS)
         if isinstance(peripherals, dict):
             self._apply_peripheral_status(peripherals)
+        # The O1 pushes no fill-light change; its own auto-off and the
+        # button on the printer switch it too.
+        light = await self._get(DT002_PATH_FILL_LIGHT)
+        if isinstance(light, dict) and isinstance(light.get("on"), bool):
+            self._latest["fill_light_on"] = light["on"]
 
         if tick % _CONSUMABLES_POLL_EVERY == 0:
             ink = await self._get(DT002_PATH_INK_TANK)
@@ -514,8 +541,18 @@ class DT002WSV2Protocol(WSV2Protocol):
             value = cfg.get(src)
             if isinstance(value, int) and not isinstance(value, bool):
                 self._latest[dst] = value
+        self._apply_settings(cfg)
+
+    def _apply_settings(self, cfg: dict[str, Any]) -> None:
+        """The settings Studio's device panel shows."""
         if isinstance(cfg.get("beepEnable"), bool):
             self._latest["beep_enabled_v2"] = cfg["beepEnable"]
+        speed = cfg.get("airPurifierSpeed")
+        if isinstance(speed, int) and not isinstance(speed, bool):
+            self._latest["air_purifier_on"] = speed > 0
+        auto_off = cfg.get("fillLightAutoOffTime")
+        if isinstance(auto_off, int) and not isinstance(auto_off, bool):
+            self._latest["fill_light_auto_off_seconds"] = auto_off
 
     def _apply_alarms(self, alarms: Any) -> None:
         if not isinstance(alarms, list):
@@ -532,6 +569,48 @@ class DT002WSV2Protocol(WSV2Protocol):
             })
         self._latest["active_alarms"] = active
         self._latest["alarm_present"] = bool(active)
+
+    # --- Controls ---------------------------------------------------------
+
+    def job_refusal(self, action: str) -> str | None:
+        """Why this job action cannot be sent now: the key of the error
+        to raise, or None. Cancelling needs the task to cancel."""
+        if action == "cancel" and not self._active_task.get("id"):
+            return "no_print_job"
+        return None
+
+    async def control_job(self, action: str) -> Any:
+        """``pause``, ``resume`` or ``start`` (Studio's processingControl),
+        or ``cancel`` (Studio's cancelTask, for the current task)."""
+        if action == "cancel":
+            return await self.request(
+                DT002_PATH_TASK_CANCEL, "POST",
+                data={"id": self._active_task["id"]},
+            )
+        return await self.request(
+            DT002_PATH_CONTROL, "POST",
+            params={"action": _DT002_JOB_ACTIONS[action]},
+        )
+
+    async def set_fill_light(self, on: bool) -> Any:
+        """Studio's setLightState: ``{action: "on" | "off"}``."""
+        result = await self.request(
+            DT002_PATH_FILL_LIGHT, "POST",
+            data={"action": "on" if on else "off"},
+        )
+        self._latest["fill_light_on"] = on
+        return result
+
+    async def wake_up(self) -> Any:
+        """Studio's deviceWakeup, which it sends on every connect."""
+        return await self.request(DT002_PATH_WAKE_UP, "GET")
+
+    async def set_config(self, key: str, value: Any) -> Any:
+        """Studio's setConfigs: a flat body, booleans as booleans."""
+        result = await self.request(DT002_PATH_CONFIG, "PUT", data={key: value})
+        # The settings are read back only every ~5 min
+        self._apply_settings({key: value})
+        return result
 
     # --- Push dispatch ----------------------------------------------------
 

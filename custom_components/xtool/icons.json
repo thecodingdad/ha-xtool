@@ -201,6 +201,10 @@
         "default": "mdi:autorenew",
         "state": { "off": "mdi:autorenew-off" }
       },
+      "air_purifier": {
+        "default": "mdi:air-purifier",
+        "state": { "off": "mdi:air-purifier-off" }
+      },
       "accessory_largepurifier_check_enabled": {
         "default": "mdi:air-purifier",
         "state": { "off": "mdi:air-purifier-off" }
