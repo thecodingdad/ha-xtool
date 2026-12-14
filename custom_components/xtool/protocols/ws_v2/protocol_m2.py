@@ -773,6 +773,7 @@ class M2WSV2Protocol(WSV2Protocol):
             # /v1/platform/device/state → {mode: "<short-name>"}
             if isinstance(payload, dict):
                 mode = payload.get("mode")
+                self._note_mode(mode)
                 if isinstance(mode, str) and mode in M2_MODE_MAP:
                     self._latest["status"] = M2_MODE_MAP[mode]
                 task_id = payload.get("taskId")

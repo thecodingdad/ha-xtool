@@ -133,6 +133,9 @@ DT002_MODE_MAP: dict[str, XtoolStatus] = {
     "LowPower":      XtoolStatus.SLEEPING,
     "Upgrade":       XtoolStatus.FIRMWARE_UPDATE,
     "Network":       XtoolStatus.WIFI_SETUP,
+    # Waiting for its button to pair a client: not busy, as Studio counts
+    # the X1's SecureConfirm (``isDeviceBusy``)
+    "SecureConfirm": XtoolStatus.IDLE,
     # Details of an error live in the alarm list; the status enum's
     # ERROR_* members are laser-specific, so stay neutral here.
     "Error":         XtoolStatus.UNKNOWN,
@@ -771,6 +774,7 @@ class DT002WSV2Protocol(WSV2Protocol):
             if isinstance(payload, dict):
                 mode = payload.get("mode")
                 if isinstance(mode, str):
+                    self._note_mode(mode)
                     previous, self._dt002_mode = self._dt002_mode, mode
                     if mode == "Clean":
                         self._cancel_pending_pause()

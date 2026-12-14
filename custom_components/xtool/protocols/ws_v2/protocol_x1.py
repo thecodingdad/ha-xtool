@@ -813,6 +813,7 @@ class X1WSV2Protocol(M2WSV2Protocol):
         if url == M2_PATH_STATE:
             # {mode, moveState, gohomeState, taskId, processInfo, …}
             mode = payload.get("mode")
+            self._note_mode(mode)
             if isinstance(mode, str) and mode in X1_MODE_MAP:
                 self._latest["status"] = X1_MODE_MAP[mode]
             if payload.get("taskId"):

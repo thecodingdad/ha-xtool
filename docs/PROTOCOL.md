@@ -1091,12 +1091,25 @@ seen on M2 `40.141.012.01.ht05`) answers parity by code:
 |---|---|---|
 | `0` | Accepted. `data` carries `sessionToken` and, when the device issues or rotates one, the permanent `token` | Store `token`; add `"sessionToken": "<value>"` as a top-level field to every later request frame on this connection |
 | `406` | `authState:"DENIED"` — unknown or missing token, button press required | Keep the socket open, poll `GET /v1/user/auth-status` (empty `data`) once per second |
-| `409` / `503` | Pairing flow blocked (e.g. another client is pairing) | Give up |
+| `409` / `503` | Pairing flow blocked (Studio: device occupied / busy) | Give up |
 
 `/v1/user/auth-status` answers non-zero codes while waiting, `410`
 when the device stops waiting for the button press, `409` / `503` when
 blocked, and `0` with `{token, sessionToken}` once the user confirmed
-on the device. Studio times out each single poll after 20 s and has no
+on the device.
+
+While the device waits for the button, it reports the mode
+`SecureConfirm` to every connected client (the push
+`/v1/platform/device/state` `{mode: "SecureConfirm"}` on the X1 and the
+O1 Omni; the P3: `P_SECURE_CONFIRM`) and the next mode when the pairing
+ends. A request from another connected client in that time ends the
+pairing: on an O1 Omni (`40.101.015.01.ht9`) the pairing client's
+pending `auth-status` was answered `503 device is busy`, `authState:
+DENIED`, 20 ms after another client's `GET
+/v1/project/device/peripheral-status`, and the socket closed. With the
+other clients only sending the heartbeat ping, the O1 waited the full
+15 s (`410`). Studio polls auth-status once per second as described, so
+it paired only when the button was pressed within about a second. Studio times out each single poll after 20 s and has no
 overall limit — the device's `410` ends the window.
 
 A first connection over USB pairs without a button press (no token

@@ -72,6 +72,7 @@ def build_coordinator(hass: HomeAssistant, model: Any) -> Any:
     protocol = MagicMock()
     protocol.host = "192.0.2.10"
     protocol.file_transfer_running = False
+    protocol.other_client_pairing = False
     return model.coordinator_class(
         hass,
         protocol,
