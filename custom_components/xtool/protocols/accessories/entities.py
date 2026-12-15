@@ -65,10 +65,15 @@ from .base import (
 _LOGGER = logging.getLogger(__name__)
 
 
-def _via_device_info(coordinator: XtoolCoordinator) -> DeviceInfo:
-    """Link accessories to the laser across supported HA registry versions."""
+def _via_device_info(coordinator: XtoolCoordinator) -> dict[str, Any]:
+    """Link accessories to the laser across supported HA registry versions.
+
+    Keyword arguments for ``DeviceInfo(...)``, not a ``DeviceInfo``:
+    since Home Assistant 2026.12 a ``DeviceInfo`` is a dataclass and
+    unpacking one with ``**`` is deprecated.
+    """
     if "via_device_id" in DeviceInfo.__annotations__:
-        return DeviceInfo(via_device_id=coordinator.laser_device_id)
+        return {"via_device_id": coordinator.laser_device_id}
     # Home Assistant before 2026.8 only accepts the identifier tuple.
     return {"via_device": (DOMAIN, coordinator.serial_number)}
 

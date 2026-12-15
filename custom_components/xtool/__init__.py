@@ -259,11 +259,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: XtoolConfigEntry) -> boo
 
     # Register the parent before platforms add accessory entities concurrently.
     # Reuse the laser entities' metadata and keep the registry id for via_device_id.
-    from .entity import XtoolEntity
+    from .entity import XtoolEntity, device_info_kwargs
 
     laser_device = dr.async_get(hass).async_get_or_create(
         config_entry_id=entry.entry_id,
-        **XtoolEntity(coordinator).device_info,
+        **device_info_kwargs(XtoolEntity(coordinator).device_info),
     )
     coordinator.laser_device_id = laser_device.id
     if coordinator.model.has_wrong_machine_info_mac:
