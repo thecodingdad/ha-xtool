@@ -3293,9 +3293,12 @@ Each message is one frame of the usual envelope with protocol type 34
 (MEDIA_STREAM, `0xa2`: the payload CRC is off). The payload is one byte
 (0 with the far camera's pictures and with the stream's SPS / PPS, 1
 with the near camera's) and then H.264 in Annex B, one access unit per
-frame, without timestamps: SPS and PPS first, an IDR frame every second
-or so, P frames between. Seen: far 1920 × 1080 at about 20 frames a
-second (about 1 MB/s), near 1920 × 1080 at about 10.
+frame, without timestamps: SPS and PPS first, in a frame of their own,
+then an IDR frame every second or so, P frames between. The SPS and PPS
+come only that once: the later IDR frames carry none, so a client that
+starts reading at one of them needs the SPS and PPS from the start of
+the video. Seen: far 1920 × 1080 at about 20 frames a second (about
+1 MB/s), near 1920 × 1080 at about 10.
 
 One camera at a time: the X1 takes one media socket per client
 session, and a second one closes the first.
