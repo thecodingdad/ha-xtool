@@ -216,7 +216,8 @@ _STANDBY_TIME_DESCRIPTION = XtoolSensorEntityDescription(
     native_unit_of_measurement=UnitOfTime.SECONDS,
     device_class=SensorDeviceClass.DURATION,
     suggested_unit_of_measurement=UnitOfTime.HOURS,
-    state_class=SensorStateClass.TOTAL_INCREASING,
+    # The P3 (WS-V2) counts it down at times (605264 → 605092, #87)
+    state_class=SensorStateClass.TOTAL,
     value_fn=lambda state, _: state.standby_seconds,
 )
 
