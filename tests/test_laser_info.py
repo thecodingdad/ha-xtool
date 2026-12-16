@@ -153,7 +153,7 @@ async def test_entities(hass: HomeAssistant) -> None:
     assert flame.extra_state_attributes == {"flame_record": False}
 
 
-def test_only_the_uv_models_have_these(hass: HomeAssistant) -> None:
+def test_only_the_uv_models_have_these(hass: HomeAssistant, config_entry) -> None:
     from custom_components.xtool.protocols import DEVICE_MODELS
 
     for key, model in DEVICE_MODELS.items():

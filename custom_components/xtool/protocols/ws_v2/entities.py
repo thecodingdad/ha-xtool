@@ -660,8 +660,8 @@ _GATED_SENSOR_DESCRIPTIONS: tuple[
     ),
     # --- O1 Omni sensors (gated on has_ink_cartridges) ---------------------
     # Per-cartridge ink, moisturizing tanks and print-head temperatures
-    # are built per slot in ``build_wsv2_sensors`` from the first poll,
-    # because the slot layout differs between O1 editions.
+    # are built per slot in ``_build_dt002_slot_sensors``, because the
+    # slot layout differs between O1 editions.
     (_AMBIENT_TEMP_DESCRIPTION, "has_ambient_sensors"),
     (_AMBIENT_HUMIDITY_DESCRIPTION, "has_ambient_sensors"),
     (_LAST_JOB_TIME_DESCRIPTION, "has_process_statistics"),
@@ -858,34 +858,58 @@ class _DT002AlarmsSensor(XtoolReadOnlyEntity, SensorEntity):
 def _build_dt002_slot_sensors(
     coordinator: XtoolCoordinator,
 ) -> list[SensorEntity]:
-    """Per-slot O1 sensors from the first poll's cartridge layout.
+    """Per-slot O1 sensors, each added when its slot first reports.
 
-    Empty slots that report no capacity (e.g. the spare DTG white slot
-    on the UV & DT edition) are skipped; a reload after installing a
-    cartridge there adds it.
+    The slot layout differs between O1 editions, and an O1 that is
+    asleep when the entry loads reports no cartridges or heads, so
+    slots that report later are added then. Empty slots that report
+    no capacity (e.g. the spare DTG white slot on the UV & DT edition)
+    are added once a cartridge is installed there.
     """
-    data = coordinator.data
-    if data is None:
-        return []
-    entities: list[SensorEntity] = []
-    for key, slot in sorted(data.ink_cartridges.items()):
-        if not slot.get("exist") and not slot.get("full_ml"):
-            continue
-        entities.append(_DT002TankSensor(
-            coordinator, "ink_cartridges", key, "ink_cartridge",
-            {"name": str(slot.get("name") or key)}, "mdi:water",
-        ))
-    for key, slot in sorted(data.moisturizing_tanks.items()):
-        if not slot.get("exist") and not slot.get("full_ml"):
-            continue
-        entities.append(_DT002TankSensor(
-            coordinator, "moisturizing_tanks", key, "moisturizing_tank",
-            {"index": key}, "mdi:water-opacity",
-        ))
-    for head in sorted(data.print_head_temperatures):
-        entities.append(_DT002HeadTempSensor(coordinator, head))
-    entities.append(_DT002AlarmsSensor(coordinator))
-    return entities
+    added: set[str] = set()
+
+    def new_slot_sensors() -> list[SensorEntity]:
+        data = coordinator.data
+        if data is None:
+            return []
+        entities: list[SensorEntity] = []
+        for key, slot in sorted(data.ink_cartridges.items()):
+            if f"ink_{key}" in added or (
+                not slot.get("exist") and not slot.get("full_ml")
+            ):
+                continue
+            added.add(f"ink_{key}")
+            entities.append(_DT002TankSensor(
+                coordinator, "ink_cartridges", key, "ink_cartridge",
+                {"name": str(slot.get("name") or key)}, "mdi:water",
+            ))
+        for key, slot in sorted(data.moisturizing_tanks.items()):
+            if f"moisturizing_{key}" in added or (
+                not slot.get("exist") and not slot.get("full_ml")
+            ):
+                continue
+            added.add(f"moisturizing_{key}")
+            entities.append(_DT002TankSensor(
+                coordinator, "moisturizing_tanks", key, "moisturizing_tank",
+                {"index": key}, "mdi:water-opacity",
+            ))
+        for head in sorted(data.print_head_temperatures):
+            if f"head_{head}" in added:
+                continue
+            added.add(f"head_{head}")
+            entities.append(_DT002HeadTempSensor(coordinator, head))
+        return entities
+
+    @callback
+    def add_new_slot_sensors() -> None:
+        entities = new_slot_sensors()
+        if entities:
+            coordinator.add_entities("sensor", entities)
+
+    coordinator.config_entry.async_on_unload(
+        coordinator.async_add_listener(add_new_slot_sensors)
+    )
+    return [*new_slot_sensors(), _DT002AlarmsSensor(coordinator)]
 
 
 # --- Binary sensors ----------------------------------------------------

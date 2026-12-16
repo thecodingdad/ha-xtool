@@ -113,7 +113,7 @@ Only the entities the model and its connected accessories support are created.
 | Print tool type / Hardware type | As reported by the laser (not on the M1 Ultra with V2 firmware, which does not report the tool type or tool runtime) |
 | AP2 filters / AP2 sensor D / S / Purifier speed | AP2 air cleaner: filter remaining, particle sensors, speed |
 | Ink level cyan / magenta / yellow / black | **M2.** Remaining ink |
-| *&lt;cartridge&gt;* ink / Moisturizing fluid 1 / 2 | **O1 Omni.** Remaining % per cartridge and tank |
+| *&lt;cartridge&gt;* ink / Moisturizing fluid 1 / 2 | **O1 Omni.** Remaining % per cartridge and tank. Added once the printer reports the slot, also when it was asleep at start-up or a cartridge goes into an empty slot |
 | Print head 1 / 2 temperature / Job name / Job progress / Job time remaining / Queued jobs | **O1 Omni** |
 | Task progress | **M1, P2.** Percent of the running job |
 | CPU temperature | **M1, P2.** Diagnostic, off until turned on |

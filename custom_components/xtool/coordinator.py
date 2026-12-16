@@ -797,6 +797,10 @@ class XtoolCoordinator(DataUpdateCoordinator[XtoolDeviceState]):
         """
         self._platform_callbacks[platform] = callback
 
+    def add_entities(self, platform: str, entities: list[Any]) -> None:
+        """Add entities to a platform that has already been set up."""
+        self._platform_callbacks[platform](entities)
+
     def initial_accessory_entities(self, platform: str) -> list[Any]:
         """Return accessory entities already present in
         ``connected_accessories`` for one platform.

@@ -37,13 +37,14 @@ def test_f2_ultra_uv_has_last_job_time(hass: HomeAssistant) -> None:
         assert sensor.entity_description.value_fn(state, None) == 15, key
 
 
-def test_one_last_job_time_per_laser(hass: HomeAssistant) -> None:
+def test_one_last_job_time_per_laser(hass: HomeAssistant, config_entry) -> None:
     for key, model in _models().items():
         if model.protocol_version != "V2":
             continue
         ids = [
             s for s in build_coordinator(hass, model).build_sensors()
-            if s.entity_description.key == "last_job_time"
+            if getattr(s, "entity_description", None) is not None
+            and s.entity_description.key == "last_job_time"
         ]
         assert len(ids) <= 1, key
 
