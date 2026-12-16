@@ -199,7 +199,7 @@ The F2 Ultra UV (Class 1) has it on every unit. Until the laser has reported its
 | Crop width / height / center X / center Y | **F2 Ultra UV** main camera: the part of the work surface shown, in mm (default: the calibrated 200 × 200 mm; 0 = as wide as the photo reaches) |
 | Air-Assist gear (cut / engrave) | Default gear for the next job (0-4) |
 | Display brightness | Touchscreen brightness |
-| Fill-light auto-off | **O1 Omni.** Minutes until the fill light turns itself off (0 = it stays on, up to 600) |
+| Fill-light auto-off | **O1 Omni.** Minutes until the fill light turns itself off (0 = it stays on, up to 600). Locked during a job, as in Studio |
 | Tilt threshold / Movement threshold | Sensor sensitivities |
 | Work area limit (left / right / up / down) | Work-area limits in mm |
 | Focus height | **F2 Ultra UV.** The material thickness the laser is focused on (0-150 mm). Setting it moves the head like Studio's manual focus; refused during a job, while focusing or measuring, on an error, and with the inner engraving lens |
@@ -257,7 +257,7 @@ data:
 
 | Entity | Description |
 |---|---|
-| Fill light | Dimmable work light (0-100 %). **O1 Omni:** on / off, as in Studio |
+| Fill light | Dimmable work light (0-100 %). **O1 Omni:** on / off, as in Studio; not while it scans, measures or calibrates |
 | Fill light front / Fill light back | **F2 family.** The two fill lights, each on its own |
 | Fill light left / right / close | **X1.** The three lights Studio uses for photos, each on its own. The close light goes up to 50 %, as in Studio |
 
@@ -283,7 +283,7 @@ The P2's cameras are straightened with its own calibration. Each has Crop preset
 | Entity | Description |
 |---|---|
 | Pause / Resume job / Cancel | Job control |
-| Pause print / Resume print / Start print / Cancel print | **O1 Omni.** Studio's job controls, each available only while Studio offers it. Start print starts a job that waits on the printer |
+| Pause print / Resume print / Start print / Cancel print | **O1 Omni.** Studio's job controls, each available only while Studio offers it (Resume print not while the printer pauses for its own head clean). Start print starts a job that waits on the printer. Start and Resume make Studio's checks first: lid closed, moisturizing fluid and waste ink tank in order, no white-ink stirring |
 | Wake up | **O1 Omni.** Wakes a sleeping printer |
 | Home all axes / Home XY / Home Z / Home laser / Z-axis homing | Homing |
 | Measure distance | IR distance measurement |

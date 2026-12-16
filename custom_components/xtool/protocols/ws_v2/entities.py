@@ -2983,20 +2983,24 @@ class WSV2Connection(XtoolEntity, SensorEntity):
 # --- O1 Omni controls ----------------------------------------------------
 
 
+def _raise_refusal(refusal: tuple[str, dict[str, str]] | None) -> None:
+    if refusal is not None:
+        key, placeholders = refusal
+        raise HomeAssistantError(
+            translation_domain=DOMAIN,
+            translation_key=key,
+            translation_placeholders=placeholders or None,
+        )
+
+
 class _DT002JobButton(_WSV2Button):
-    """A print-job button, available in the states Studio offers it in."""
+    """A button of Studio's print page, available while Studio shows it."""
 
     def __init__(
-        self,
-        coordinator: XtoolCoordinator,
-        key: str,
-        icon: str,
-        action: str,
-        statuses: frozenset[XtoolStatus],
+        self, coordinator: XtoolCoordinator, key: str, icon: str, action: str,
     ) -> None:
         super().__init__(coordinator, key, icon)
         self._job_action = action
-        self._statuses = statuses
 
     @property
     def available(self) -> bool:
@@ -3004,41 +3008,22 @@ class _DT002JobButton(_WSV2Button):
         return (
             super().available
             and data is not None
-            and data.status in self._statuses
+            and getattr(data, f"can_{self._job_action}_job")
         )
 
     async def _action(self) -> None:
         protocol = self.coordinator.protocol
-        reason = protocol.job_refusal(self._job_action)
-        if reason is not None:
-            raise HomeAssistantError(
-                translation_domain=DOMAIN, translation_key=reason,
-            )
+        _raise_refusal(await protocol.job_precheck(self._job_action))
         await protocol.control_job(self._job_action)
 
 
 def _dt002_job_buttons(coordinator: XtoolCoordinator) -> list[ButtonEntity]:
-    printing = XtoolStatus.PROCESSING
-    paused = XtoolStatus.PAUSED
-    ready = XtoolStatus.PROCESSING_READY
     return [
-        _DT002JobButton(
-            coordinator, "pause_print", "mdi:pause", "pause",
-            frozenset({printing}),
-        ),
-        _DT002JobButton(
-            coordinator, "resume_print", "mdi:play", "resume",
-            frozenset({paused}),
-        ),
+        _DT002JobButton(coordinator, "pause_print", "mdi:pause", "pause"),
+        _DT002JobButton(coordinator, "resume_print", "mdi:play", "resume"),
         # A job sent from Studio that waits on the printer
-        _DT002JobButton(
-            coordinator, "start_print", "mdi:printer-pos-play", "start",
-            frozenset({ready}),
-        ),
-        _DT002JobButton(
-            coordinator, "cancel_print", "mdi:stop", "cancel",
-            frozenset({printing, paused, ready}),
-        ),
+        _DT002JobButton(coordinator, "start_print", "mdi:printer-pos-play", "start"),
+        _DT002JobButton(coordinator, "cancel_print", "mdi:stop", "cancel"),
     ]
 
 
@@ -3078,6 +3063,7 @@ class _DT002FillLight(XtoolEntity, LightEntity):
         return None if data is None else data.fill_light_on
 
     async def _write(self, on: bool) -> None:
+        _raise_refusal(self.coordinator.protocol.fill_light_refusal())
         await self.coordinator.async_write(
             {"fill_light_on": on},
             self.coordinator.protocol.set_fill_light(on),
@@ -3145,6 +3131,7 @@ class _DT002FillLightAutoOff(XtoolEntity, NumberEntity):
         return round(data.fill_light_auto_off_seconds / 60)
 
     async def async_set_native_value(self, value: float) -> None:
+        _raise_refusal(self.coordinator.protocol.setting_refusal())
         seconds = int(value) * 60
         await self.coordinator.async_write(
             {"fill_light_auto_off_seconds": seconds},

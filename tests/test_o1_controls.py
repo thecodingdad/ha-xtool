@@ -7,6 +7,7 @@ are not yet confirmed on a printer.
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import AsyncIterator
 import json
 from typing import Any
@@ -213,6 +214,11 @@ async def test_job_buttons_send_what_studio_sends(hass: HomeAssistant, o1, mode,
     ("WorkPlay", {"pause_print", "cancel_print"}),
     ("WorkPause", {"resume_print", "cancel_print"}),
     ("WorkReady", {"start_print", "cancel_print"}),
+    ("WorkRollPause", {"resume_print", "cancel_print"}),
+    ("WorkBaking", {"cancel_print"}),
+    ("WorkDrying", set()),
+    ("Cutting", set()),
+    ("Scan", set()),
 ])
 async def test_job_buttons_only_when_studio_offers_them(hass: HomeAssistant, o1, mode, available) -> None:
     await set_mode(hass, o1, mode)
@@ -227,13 +233,183 @@ async def test_job_buttons_only_when_studio_offers_them(hass: HomeAssistant, o1,
 async def test_no_cancel_without_a_task(hass: HomeAssistant, o1) -> None:
     o1._clear_task()
     await set_mode(hass, o1, "WorkPlay")
+    assert hass.states.get(entity_id(hass, "button", "cancel_print")).state == STATE_UNAVAILABLE
+    assert await o1.job_precheck("cancel") == ("no_print_job", {})
+
+
+async def press(hass: HomeAssistant, key: str) -> None:
+    await hass.services.async_call(
+        "button", "press", {ATTR_ENTITY_ID: entity_id(hass, "button", key)}, blocking=True,
+    )
+
+
+def sent_control(protocol: FakeO1) -> list:
+    return [s for s in protocol.sent if s[1] == "/v1/project/device/control"]
+
+
+async def notify(hass: HomeAssistant, protocol: FakeO1, name: str, **fields: Any) -> None:
+    protocol._dispatch_event({
+        "type": "request", "method": "NOTIFY", "params": {},
+        "data": [{"name": name, **fields}],
+    })
+    await hass.async_block_till_done()
+
+
+async def process(hass: HomeAssistant, protocol: FakeO1, action: str) -> None:
+    protocol._dispatch_event({
+        "type": "request", "method": "NOTIFY-RECORD", "params": {},
+        "data": [{"name": "/v1/platform/device/process",
+                  "content": {"action": action, "taskId": TASK_ID}}],
+    })
+    await hass.async_block_till_done()
+
+
+async def test_no_continue_during_the_firmwares_head_clean(hass: HomeAssistant, o1) -> None:
+    """The firmware pauses for its own head clean; Studio shows no Continue then."""
+    resume = entity_id(hass, "button", "resume_print")
+    cancel = entity_id(hass, "button", "cancel_print")
+    await set_mode(hass, o1, "WorkPlay")
+    await process(hass, o1, "pause")
+    await set_mode(hass, o1, "WorkPause")
+    assert hass.states.get(resume).state == STATE_UNAVAILABLE
+    await notify(hass, o1, "/v1/project/clean/start")
+    await set_mode(hass, o1, "Clean")
+    assert hass.states.get(resume).state == STATE_UNAVAILABLE
+    assert hass.states.get(cancel).state != STATE_UNAVAILABLE
+    await set_mode(hass, o1, "WorkPause")
+    assert hass.states.get(resume).state == STATE_UNAVAILABLE
+    await set_mode(hass, o1, "WorkPlay")
+    assert hass.states.get(entity_id(hass, "button", "pause_print")).state != STATE_UNAVAILABLE
+    assert hass.states.get(resume).state == STATE_UNAVAILABLE
+
+
+async def test_continue_once_a_pause_stays(hass: HomeAssistant, o1) -> None:
+    """A pause no clean follows is the user's: Continue shows when it settles."""
+    resume = entity_id(hass, "button", "resume_print")
+    await set_mode(hass, o1, "WorkPlay")
+    with patch(
+        "custom_components.xtool.protocols.ws_v2.protocol_dt002._AUTO_CLEAN_GRACE_SECONDS", 0,
+    ):
+        await process(hass, o1, "pause")
+        await set_mode(hass, o1, "WorkPause")
+        await asyncio.sleep(0)
+        await hass.async_block_till_done()
+    assert hass.states.get(resume).state != STATE_UNAVAILABLE
+
+
+async def test_continue_when_a_job_stays_paused_after_a_clean(hass: HomeAssistant, o1) -> None:
+    resume = entity_id(hass, "button", "resume_print")
+    await set_mode(hass, o1, "WorkPause")
+    await notify(hass, o1, "/v1/project/clean/start")
+    await set_mode(hass, o1, "Clean")
+    await set_mode(hass, o1, "WorkPause")
+    with patch(
+        "custom_components.xtool.protocols.ws_v2.protocol_dt002._AUTO_CLEAN_GRACE_SECONDS", 0,
+    ):
+        await notify(hass, o1, "/v1/project/clean/result")
+        await asyncio.sleep(0)
+        await hass.async_block_till_done()
+    assert hass.states.get(resume).state != STATE_UNAVAILABLE
+
+
+MAINTENANCE_OK = {
+    "moisturizing": [{"exist": True, "level": 0}, {"exist": True, "level": 0}],
+    "waste": {"exist": True, "level": 0},
+}
+
+
+@pytest.mark.parametrize(("replies", "sku", "error", "placeholders"), [
+    ({("GET", "/v1/project/device/peripheral-status"): {"lid": True}}, 0,
+     "job_lid_open", None),
+    ({("GET", "/v1/project/device/maintenance-tank"): {
+        **MAINTENANCE_OK, "moisturizing": [{"exist": False}, {"exist": True}]}}, 0,
+     "job_moisturizing_missing", {"number": "1"}),
+    ({("GET", "/v1/project/device/maintenance-tank"): {
+        **MAINTENANCE_OK, "moisturizing": [{"exist": True, "level": 0}, {"exist": True, "level": 1}]}}, 2,
+     "job_moisturizing_low", {"number": "2"}),
+    ({("GET", "/v1/project/device/maintenance-tank"): {
+        **MAINTENANCE_OK, "waste": {"exist": False}}}, 0,
+     "job_waste_tank_missing", None),
+    ({("GET", "/v1/project/device/maintenance-tank"): {
+        **MAINTENANCE_OK, "waste": {"exist": True, "level": 2}}}, 0,
+     "job_waste_tank_full", None),
+    ({("GET", "/v1/project/device/ink-tank"): {
+        "whiteStireStatus": {"active": True, "remainSec": 41.2}}}, 0,
+     "job_white_ink_stirring", {"seconds": "42"}),
+])
+@pytest.mark.parametrize(("mode", "key"), [("WorkPause", "resume_print"), ("WorkReady", "start_print")])
+async def test_studios_checks_before_a_job_goes_on(
+    hass: HomeAssistant, o1, replies, sku, error, placeholders, mode, key,
+) -> None:
+    o1.replies.update({("GET", "/v1/project/device/maintenance-tank"): MAINTENANCE_OK, **replies})
+    o1._sku = sku
+    await set_mode(hass, o1, mode)
+    o1.sent.clear()
+    with pytest.raises(HomeAssistantError) as err:
+        await press(hass, key)
+    assert err.value.translation_key == error
+    assert err.value.translation_placeholders == placeholders
+    assert not sent_control(o1)
+
+
+async def test_the_second_road_counts_only_on_skus_that_have_it(hass: HomeAssistant, o1) -> None:
+    o1.replies[("GET", "/v1/project/device/maintenance-tank")] = {
+        **MAINTENANCE_OK, "moisturizing": [{"exist": True, "level": 0}, {"exist": False}],
+    }
+    o1._sku = 0
+    await set_mode(hass, o1, "WorkReady")
+    o1.sent.clear()
+    await press(hass, "start_print")
+    assert sent_control(o1) == [("POST", "/v1/project/device/control", {"action": "START"}, None)]
+
+
+async def test_the_sku_comes_from_the_machine_info(hass: HomeAssistant, o1) -> None:
+    o1.replies[("GET", "/v1/platform/device/machine-info")] = {
+        **REPLIES[("GET", "/v1/platform/device/machine-info")], "sku": "3",
+    }
+    await o1.get_device_info()
+    assert o1._sku == 3
+
+
+@pytest.mark.parametrize("mode", ["Scan", "Measure", "Calibration"])
+async def test_no_fill_light_while_scanning(hass: HomeAssistant, o1, mode) -> None:
+    await set_mode(hass, o1, mode)
     o1.sent.clear()
     with pytest.raises(HomeAssistantError) as err:
         await hass.services.async_call(
-            "button", "press", {ATTR_ENTITY_ID: entity_id(hass, "button", "cancel_print")}, blocking=True,
+            "light", "turn_off", {ATTR_ENTITY_ID: entity_id(hass, "light", "fill_light")}, blocking=True,
         )
-    assert err.value.translation_key == "no_print_job"
-    assert not [s for s in o1.sent if s[1] == "/v1/project/task/cancel"]
+    assert err.value.translation_key == "fill_light_busy"
+    assert not o1.sent
+
+
+@pytest.mark.parametrize(("mode", "locked"), [
+    ("WorkPlay", True), ("WorkReady", True), ("WorkPause", True), ("WorkDrying", True),
+    ("WorkBaking", True), ("Idle", False), ("Sleep", False),
+])
+async def test_the_auto_off_is_locked_while_a_job_runs(hass: HomeAssistant, o1, mode, locked) -> None:
+    await set_mode(hass, o1, mode)
+    o1.sent.clear()
+    call = hass.services.async_call(
+        "number", "set_value",
+        {ATTR_ENTITY_ID: entity_id(hass, "number", "fill_light_auto_off"), "value": 5}, blocking=True,
+    )
+    if locked:
+        with pytest.raises(HomeAssistantError) as err:
+            await call
+        assert err.value.translation_key == "setting_locked_while_printing"
+        assert not o1.sent
+    else:
+        await call
+        assert ("PUT", "/v1/platform/device/config", None, {"fillLightAutoOffTime": 300}) in o1.sent
+
+
+async def test_buzzer_and_purifier_stay_open_while_a_job_runs(hass: HomeAssistant, o1) -> None:
+    await set_mode(hass, o1, "WorkPlay")
+    await hass.services.async_call(
+        "switch", "turn_on", {ATTR_ENTITY_ID: entity_id(hass, "switch", "air_purifier")}, blocking=True,
+    )
+    assert ("PUT", "/v1/platform/device/config", None, {"airPurifierSpeed": 500}) in o1.sent
 
 
 async def test_the_fill_light_follows_the_poll(hass: HomeAssistant, o1) -> None:

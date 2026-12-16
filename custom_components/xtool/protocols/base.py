@@ -603,6 +603,11 @@ class XtoolDeviceState:
     # 0 = the fill light stays on
     fill_light_auto_off_seconds: int | None = None
     air_purifier_on: bool | None = None
+    # Which of Studio's print-page buttons it shows now
+    can_pause_job: bool = False
+    can_resume_job: bool = False
+    can_start_job: bool = False
+    can_cancel_job: bool = False
 
     # REST IR LEDs
     ir_led_close: bool = False

@@ -3035,6 +3035,32 @@ a printer.
 | GET `/v1/project/sleep-wakeup` | — | `deviceWakeup`, sent on every connect |
 | PUT `/v1/platform/device/config` | flat `{key: value}`, booleans as booleans | `setConfigs`. Studio's device panel writes `beepEnable` (bool), `airPurifierSpeed` (500 on, 0 off), `fillLightAutoOffTime` (seconds; 0 = always on, Studio offers 1-600 min) and `offlinePrintEnable` (bool). `/v1/project/device/config/all` reads them back |
 
+When Studio offers what, by the `mode` of `/v1/platform/device/state`:
+
+| Action | Modes |
+|---|---|
+| Pause | `WorkPlay` |
+| Continue (`RESUME`) | `WorkPause`, `WorkRollPause` — not while the firmware pauses for its own head clean (`pause` record, then `/v1/project/clean/start` within ~2 s, `Clean`, back to `WorkPause` and `WorkPlay`); a job still paused ~2 s after `/v1/project/clean/result` can be continued |
+| Start | `WorkReady` |
+| Cancel | `WorkReady`, `WorkPlay`, `WorkPause`, `WorkRollPause`, `WorkBaking`, and during that head clean; needs the task `id` |
+| Fill light | every mode but `Scan`, `Measure` and `Calibration` |
+| `fillLightAutoOffTime` | not while processing: `WorkPlay`, `WorkReady`, `WorkPause`, `WorkDrying`, `WorkBaking`, or `Cutting` with tasks queued. `beepEnable` and `airPurifierSpeed` stay open |
+
+Before Start and Continue (both Studio's `continueProcess`), Studio reads
+the state fresh and refuses when:
+
+1. the lid is open (`lid:true` in `/v1/project/device/peripheral-status`);
+2. a moisturizing fluid of `/v1/project/device/maintenance-tank` has
+   `exist:false` or `level:1` (insufficient) — index 0 always, index 1
+   too on the SKUs with a second ink road (`sku` 1, 2, 3 of
+   `machine-info`; 0 is single UV);
+3. the waste tank has `exist:false` or `level:2` (full);
+4. `whiteStireStatus.active` of `/v1/project/device/ink-tank` is true —
+   the white ink is stirred, `remainSec` seconds left.
+
+Studio also checks the ink cartridges against its slot table per SKU and
+job, and roll or DTF accessories; the printer checks those too.
+
 The bundle also exposes maintenance routes (`/v1/project/maintain/*`,
 pumps, print-head cooling, `/v1/project/debug/mcode`) that should not be
 automated.
