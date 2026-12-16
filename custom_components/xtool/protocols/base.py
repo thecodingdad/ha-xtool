@@ -223,6 +223,10 @@ class XtoolDeviceModel:
     # such a camera upright, used when its perspective correction is
     # switched off.
     camera_rotations: tuple[tuple[str, float], ...] = ()
+    # ``(camera name, quarter turns)``: the quarter turns (counter-clockwise)
+    # that always set upright a camera whose sensor lies on its side; the
+    # whole photo, turned without a crop.
+    camera_quarter_turns: tuple[tuple[str, int], ...] = ()
     has_tilt_sensor: bool = False
     has_moving_sensor: bool = False
     has_limit_switch: bool = False

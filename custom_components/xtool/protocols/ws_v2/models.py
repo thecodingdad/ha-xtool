@@ -695,6 +695,9 @@ XTOOL_X1_WSV2 = XtoolDeviceModel(
     # ``side`` answers with a black picture, ``ldm`` (the laser distance
     # meter) with ``snap failed``.
     camera_names=("far", "near"),
+    # The close-up camera's sensor lies on its side: the 4208 x 3120 photo
+    # it sends is upright a quarter turn counter-clockwise (checked on an X1).
+    camera_quarter_turns=(("near", 1),),
     has_live_video=True,
     # Studio sets left and right at 0-100 and the close-up light in
     # tenths of a percent, at most 500 (its 10-50 % setting).

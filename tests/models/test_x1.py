@@ -1302,3 +1302,42 @@ def test_only_the_lasers_with_studios_live_monitor_have_live_video() -> None:
     assert [model for model in DEVICE_MODELS.values() if model.has_live_video] == [
         DEVICE_MODELS["P3_V2"], X1,
     ]
+
+
+def _near_photo() -> bytes:
+    """A 400 x 300 photo, as the near camera sends it on its side: red in its
+    top left corner, the rest blue."""
+    import io
+
+    from PIL import Image, ImageDraw
+
+    image = Image.new("RGB", (400, 300), (0, 0, 255))
+    ImageDraw.Draw(image).rectangle((0, 0, 99, 74), fill=(255, 0, 0))
+    out = io.BytesIO()
+    image.save(out, "JPEG", quality=95)
+    return out.getvalue()
+
+
+async def test_the_near_camera_photo_is_upright(hass: HomeAssistant, x1) -> None:
+    """The close-up camera's sensor lies on its side: its photo is turned a
+    quarter counter-clockwise, whole; the far camera's stays as it is."""
+    import io
+    from unittest.mock import AsyncMock
+
+    from PIL import Image
+
+    _, protocol = x1
+    photo = _near_photo()
+    protocol.camera_snap = AsyncMock(return_value=photo)
+    component = hass.data["entity_components"]["camera"]
+    camera = lambda key: component.get_entity(  # noqa: E731
+        er.async_get(hass).async_get_entity_id("camera", DOMAIN, f"{SERIAL}_{key}")
+    )
+    near = Image.open(io.BytesIO(await camera("camera_near").async_camera_image()))
+    assert near.size == (300, 400)
+    # The top left corner of the photo is now the bottom left one.
+    red, _, blue = near.getpixel((10, 390))
+    assert red > 200 and blue < 60
+    red, _, blue = near.getpixel((10, 10))
+    assert red < 60 and blue > 200
+    assert await camera("camera_far").async_camera_image() == photo

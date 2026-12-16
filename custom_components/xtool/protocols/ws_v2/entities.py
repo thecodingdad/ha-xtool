@@ -93,6 +93,7 @@ from .camera_correction import (
     parse_calibration,
     perspective_image,
     rotate_image,
+    turn_image,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -2425,6 +2426,15 @@ class _WSV2Camera(_CameraDeviceEntity, Camera):
             ),
             None,
         )
+        # The quarter turns that always set the camera upright.
+        self._quarter_turns = next(
+            (
+                spec[1]
+                for spec in getattr(coordinator.model, "camera_quarter_turns", ()) or ()
+                if spec[0] == camera_name
+            ),
+            0,
+        )
         # The turn that sets the camera upright without the perspective.
         self._rotation = next(
             (
@@ -2474,6 +2484,17 @@ class _WSV2Camera(_CameraDeviceEntity, Camera):
     async def _corrected(self, image: bytes) -> bytes:
         """Return the photo straightened, as the model needs."""
         if not self._uses_calibration:
+            if self._quarter_turns and self.hass is not None:
+                try:
+                    return await self.hass.async_add_executor_job(
+                        turn_image, image, self._quarter_turns,
+                    )
+                except Exception as err:  # noqa: BLE001
+                    _LOGGER.debug(
+                        "V2 camera %s: turning the photo failed: %s",
+                        self._camera_name, err,
+                    )
+                    return image
             if self._perspective is None or self.hass is None:
                 return image
             option = _perspective_settings(self.coordinator).get(

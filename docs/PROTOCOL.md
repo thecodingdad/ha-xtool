@@ -3085,7 +3085,7 @@ All are frames on the instruction channel.
 | GET `/v1/project/device/power-on-duration` | `{days, hours, minutes, seconds, uptime_ms, uptime_seconds}` |
 | GET `/v1/project/automation/status` | `{automationId, running}` |
 | GET `/v1/project/process/object-mode` | `{mode}` — e.g. `plane` |
-| GET `/v1/platform/camera/list` | `[{id, name, format, width, height, fps, version}]` — `far` (nv12 3840 × 2160), `near` (jpeg 4208 × 3120), `side` (nv12 1600 × 1200), `ldm` (jpeg 640 × 32, the laser distance meter) |
+| GET `/v1/platform/camera/list` | `[{id, name, format, width, height, fps, version}]` — `far` (nv12 3840 × 2160), `near` (jpeg 4208 × 3120, its sensor on its side: upright a quarter turn counter-clockwise), `side` (nv12 1600 × 1200), `ldm` (jpeg 640 × 32, the laser distance meter) |
 
 `404 API not found` on this firmware: `/v1/project/laser-head/info`,
 `/v1/project/peripheral/lid`, `/v1/project/peripheral/pallet`,
