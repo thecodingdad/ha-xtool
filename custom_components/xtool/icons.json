@@ -1,6 +1,10 @@
 {
   "entity": {
     "binary_sensor": {
+      "material_loaded": {
+        "default": "mdi:layers-off-outline",
+        "state": { "on": "mdi:layers-outline" }
+      },
       "lid": {
         "default": "mdi:window-shutter-open",
         "state": { "off": "mdi:window-shutter" }
@@ -153,6 +157,18 @@
       }
     },
     "switch": {
+      "auto_feed": {
+        "default": "mdi:tray-arrow-down"
+      },
+      "ink_pre_print_maintenance": {
+        "default": "mdi:water-sync"
+      },
+      "ink_post_print_maintenance": {
+        "default": "mdi:spray"
+      },
+      "ink_scheduled_maintenance": {
+        "default": "mdi:calendar-sync"
+      },
       "overlay_mode_process_on_slats": {
         "default": "mdi:alpha-p-box-outline"
       },

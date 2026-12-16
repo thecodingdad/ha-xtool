@@ -179,7 +179,7 @@ async def _press_everything(entity: Any) -> None:
 
 
 # Supported read-only, so it has no controls to use
-READ_ONLY_MODELS = {"DT002_V2"}
+READ_ONLY_MODELS = {"DT002_V2", "C1_UCP"}
 
 
 @pytest.mark.parametrize("model_key", sorted(set(DEVICE_MODELS) - READ_ONLY_MODELS))

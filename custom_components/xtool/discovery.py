@@ -93,6 +93,9 @@ class DiscoveredDevice:
     # Populated by V2 (`deviceSn`); empty for V1 since the legacy reply
     # carries no serial.
     serial_number: str = ""
+    # UCP devices (the C1): ListDevices' ``deviceCode``, which names the
+    # model even when the device was renamed
+    device_code: str = ""
 
 
 # --- V2 crypto helpers --------------------------------------------------
@@ -493,13 +496,45 @@ async def discover_v1(
     return _dedupe(bcast + mcast)
 
 
+async def _probe_ucp(host: str, timeout: float) -> DiscoveredDevice | None:
+    """A UCP device (the C1) answers no UDP probe: ask its Connect-RPC port.
+
+    ``ListDevices`` needs no token; it names the device, its code and
+    serial number, as Studio's ``probeUcpIdentity`` reads them.
+    """
+    from .protocols.ucp.protocol import UCP_LIST_DEVICES, UCP_PORT, UcpProtocol
+
+    protocol = UcpProtocol(host)
+    try:
+        async with asyncio.timeout(timeout):
+            status, data = await protocol._post(UCP_LIST_DEVICES, {"limit": 10, "offset": 0}, auth=False)
+    except Exception as err:  # noqa: BLE001
+        _LOGGER.debug("No UCP answer from %s:%s: %s", host, UCP_PORT, err)
+        return None
+    finally:
+        await protocol.disconnect()
+    devices = data.get("devices") if status == 200 else None
+    if not devices:
+        return None
+    device = (devices[0].get("capability") or {}).get("device") or {}
+    return DiscoveredDevice(
+        ip=host,
+        name=str(device.get("deviceName") or devices[0].get("name") or ""),
+        version="",
+        protocol_version="UCP",
+        serial_number=str(device.get("sn", "")),
+        device_code=str(device.get("deviceCode", "")),
+    )
+
+
 async def identify_host(
     host: str, timeout: float = 3.0,
 ) -> DiscoveredDevice | None:
     """Send unicast V1 + V2 probes in parallel to a single host.
 
     Returns the first valid reply; V2 wins on tie because the richer
-    fields populate the config entry directly.
+    fields populate the config entry directly. Without a reply, a UCP
+    device is asked on its Connect-RPC port.
     """
     v1, v2 = await asyncio.gather(
         _probe_v1(host, timeout, broadcast=False),
@@ -513,4 +548,6 @@ async def identify_host(
     for dev in v1:
         if dev.ip == host:
             return dev
-    return v1[0] if v1 else None
+    if v1:
+        return v1[0]
+    return await _probe_ucp(host, timeout)

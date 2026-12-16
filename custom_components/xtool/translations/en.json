@@ -114,6 +114,12 @@
   },
   "entity": {
     "sensor": {
+      "tool_slot_b": {
+        "name": "Tool in slot B"
+      },
+      "tool_slot_a": {
+        "name": "Tool in slot A"
+      },
       "accessory_ductfanv3_post_run": {
         "name": "Time the inline fan continues to work"
       },
@@ -884,9 +890,15 @@
       },
       "wifi_channel": {
         "name": "Wi-Fi channel"
+      },
+      "error_code": {
+        "name": "Error code"
       }
     },
     "binary_sensor": {
+      "material_loaded": {
+        "name": "Material loaded"
+      },
       "cover_open": {
         "name": "Cover"
       },
@@ -1225,6 +1237,18 @@
       },
       "air_purifier": {
         "name": "Air purifier"
+      },
+      "auto_feed": {
+        "name": "Automatic feed"
+      },
+      "ink_pre_print_maintenance": {
+        "name": "Print head care before printing"
+      },
+      "ink_post_print_maintenance": {
+        "name": "Print head care after printing"
+      },
+      "ink_scheduled_maintenance": {
+        "name": "Scheduled print head care"
       }
     },
     "number": {
@@ -1515,6 +1539,13 @@
         "state": {
           "off": "Off",
           "auto": "Auto"
+        }
+      },
+      "scan_precision": {
+        "name": "Scan precision",
+        "state": {
+          "300": "300 DPI",
+          "600": "600 DPI"
         }
       }
     },
@@ -1933,6 +1964,15 @@
     },
     "setting_locked_while_printing": {
       "message": "This setting cannot be changed while a job runs."
+    },
+    "no_job_to_pause": {
+      "message": "No job is running that could be paused."
+    },
+    "no_job_to_resume": {
+      "message": "No job is paused that could be resumed."
+    },
+    "no_job_to_cancel": {
+      "message": "No job is running or waiting that could be cancelled."
     }
   },
   "selector": {
