@@ -119,6 +119,11 @@ class WSV2Coordinator(XtoolCoordinator):
             state = dataclass_replace(self.data)
         else:
             state = XtoolDeviceState()
+        if self.protocol.connected and self.protocol.other_client_pairing:  # type: ignore[attr-defined]
+            # Another client waits for the device's button: a request now
+            # would end its pairing, so only the pushes show meanwhile
+            self.protocol._apply_latest_to_state(state)  # type: ignore[attr-defined]
+            return state
         state.available = False
 
         try:

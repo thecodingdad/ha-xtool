@@ -116,6 +116,14 @@ WSV2_AUTH_STATUS_TIMEOUT = 20.0
 WSV2_PAIRING_REQUIRED = 406
 WSV2_PAIRING_TIMED_OUT = 410
 WSV2_PAIRING_BLOCKED = (409, 503)
+# While a device waits for its button to pair another client (the mode
+# SecureConfirm, the P3's P_SECURE_CONFIRM), a request from a connected
+# client ends that pairing: an O1 answered the other client's auth-status
+# poll "503 device is busy" 20 ms after a poll. So nothing is asked then
+# (the heartbeat is fine) until the device reports another mode, or for
+# at most this long (it waits 15 s for the button).
+WSV2_SECURE_CONFIRM_MODES = frozenset({"SECURECONFIRM", "P_SECURE_CONFIRM"})
+WSV2_SECURE_CONFIRM_SECONDS = 20.0
 # Heartbeat ping uses a fixed transactionId (0xFFE6 in Studio's
 # HEART_MESSAGE_ID constant) so the user-request rotation can skip it.
 WSV2_PING_TRANSACTION_ID = 65510
@@ -837,6 +845,8 @@ class WSV2Protocol(XtoolProtocol):
         # Set by ``pair()``: a 406 then waits for the button press until
         # this monotonic deadline instead of failing.
         self._pairing_deadline: float | None = None
+        # Until when another client pairs with the device (monotonic)
+        self._other_pairing_until = 0.0
         # Set when a request on an open connection was refused as not
         # authorized; the coordinator then starts the reauth flow.
         self._auth_rejected = False
@@ -1168,7 +1178,31 @@ class WSV2Protocol(XtoolProtocol):
         self._heartbeat_task = asyncio.create_task(self._heartbeat_loop())
 
     async def disconnect(self) -> None:
+        self._other_pairing_until = 0.0
         await self._close_quiet()
+
+    # --- Another client pairing ---------------------------------------------
+
+    def _note_mode(self, mode: Any) -> None:
+        """Follow the device's mode: another client pairs while it is SecureConfirm."""
+        mode = str(mode or "").upper()
+        if self._pairing_deadline is not None or not mode:
+            # It waits for the button to pair this client, or a push
+            # carried no mode
+            return
+        if mode in WSV2_SECURE_CONFIRM_MODES:
+            self._other_pairing_until = time.monotonic() + WSV2_SECURE_CONFIRM_SECONDS
+        else:
+            self._other_pairing_until = 0.0
+
+    @property
+    def other_client_pairing(self) -> bool:
+        """The device waits for its button to pair another client."""
+        return time.monotonic() < self._other_pairing_until
+
+    async def _wait_while_another_client_pairs(self) -> None:
+        while self.other_client_pairing:
+            await asyncio.sleep(min(0.5, max(0.01, self._other_pairing_until - time.monotonic())))
 
     async def _close_quiet(self) -> None:
         # Take the connection over before the first await: a connect
@@ -1240,6 +1274,8 @@ class WSV2Protocol(XtoolProtocol):
         ``_skip_connect`` is used internally by ``_send_first_message``
         which runs as part of the connect flow itself.
         """
+        if not _skip_connect:
+            await self._wait_while_another_client_pairs()
         if not _skip_connect and (not self._connected or self._ws_instr is None):
             await self.connect()
         if self._ws_instr is None:
@@ -2035,6 +2071,7 @@ class WSV2Protocol(XtoolProtocol):
                         self._latest["heater_connected"] = (
                             connect_state.strip().lower() == "connected"
                         )
+            self._note_mode(mode)
             mapped = map_wsv2_mode(
                 mode, info.get("subMode") if isinstance(info, dict) else ""
             )
@@ -2633,6 +2670,7 @@ class WSV2Protocol(XtoolProtocol):
                 mode = str(cur_mode.get("mode") or "").upper()
                 if mode:
                     self._device_mode = mode
+                    self._note_mode(mode)
                 mapped = map_wsv2_mode(mode, cur_mode.get("subMode"))
                 if mapped is not None:
                     state.status = mapped

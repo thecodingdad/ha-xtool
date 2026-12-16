@@ -72,6 +72,8 @@ Or add manually:
 
 Some V2 firmware (first seen on the M2 with `40.141.012.01.ht05`) only accepts paired clients. Setup then shows a pairing step: click **Submit**, then press the button on the device. If the device later rejects the pairing (e.g. after a reset), Home Assistant asks for **re-authentication**; press the button again. Your device, entities and history stay as they are. **Reconfigure** on the integration entry changes the IP address or pairs again.
 
+xTool Studio or the xTool app can pair with the device while Home Assistant is connected: while the device waits for its button, Home Assistant asks it nothing (a request then would end that pairing; the O1 Omni answered Studio "device is busy"), and the values shown stay as they were, for 20 seconds at most.
+
 ### Options
 
 **Settings** > **Devices & Services** > **xTool** > **Configure**. Only the options that apply to the model are shown.
