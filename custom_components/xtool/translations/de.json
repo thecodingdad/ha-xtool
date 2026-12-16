@@ -1222,6 +1222,9 @@
       },
       "trial_run_check": {
         "name": "Intelligente Vorlaufprüfung"
+      },
+      "air_purifier": {
+        "name": "Luftreiniger"
       }
     },
     "number": {
@@ -1628,6 +1631,21 @@
       },
       "sync_blade": {
         "name": "Klinge synchronisieren"
+      },
+      "pause_print": {
+        "name": "Druck pausieren"
+      },
+      "resume_print": {
+        "name": "Druck fortsetzen"
+      },
+      "start_print": {
+        "name": "Druck starten"
+      },
+      "cancel_print": {
+        "name": "Druck abbrechen"
+      },
+      "wake_up": {
+        "name": "Aufwecken"
       }
     },
     "image": {
@@ -1879,6 +1897,42 @@
     },
     "feeder_laser_not_idle": {
       "message": "Das Förderband hat sich nicht bewegt: Der Laser ist nicht bereit."
+    },
+    "no_print_job": {
+      "message": "Es gibt keinen Druckauftrag zum Abbrechen."
+    },
+    "job_cannot_pause": {
+      "message": "Der Auftrag wurde nicht pausiert: Der Drucker druckt nicht."
+    },
+    "job_cannot_resume": {
+      "message": "Der Auftrag wurde nicht fortgesetzt: Kein Auftrag ist pausiert, oder der Drucker reinigt gerade die Köpfe."
+    },
+    "job_cannot_start": {
+      "message": "Der Auftrag wurde nicht gestartet: Kein Auftrag wartet am Drucker."
+    },
+    "job_lid_open": {
+      "message": "Der Auftrag wurde nicht gestartet oder fortgesetzt: Bitte zuerst den Deckel schließen."
+    },
+    "job_moisturizing_missing": {
+      "message": "Der Auftrag wurde nicht gestartet oder fortgesetzt: Befeuchtungsflüssigkeit {number} ist nicht eingesetzt."
+    },
+    "job_moisturizing_low": {
+      "message": "Der Auftrag wurde nicht gestartet oder fortgesetzt: Befeuchtungsflüssigkeit {number} reicht nicht aus."
+    },
+    "job_waste_tank_missing": {
+      "message": "Der Auftrag wurde nicht gestartet oder fortgesetzt: Der Resttintenbehälter ist nicht eingesetzt."
+    },
+    "job_waste_tank_full": {
+      "message": "Der Auftrag wurde nicht gestartet oder fortgesetzt: Der Resttintenbehälter ist voll."
+    },
+    "job_white_ink_stirring": {
+      "message": "Der Auftrag wurde nicht gestartet oder fortgesetzt: Die weiße Tinte wird gerührt, bitte in {seconds} s erneut versuchen."
+    },
+    "fill_light_busy": {
+      "message": "Das Arbeitslicht lässt sich nicht schalten, während der Drucker scannt, misst oder kalibriert."
+    },
+    "setting_locked_while_printing": {
+      "message": "Diese Einstellung lässt sich während eines Auftrags nicht ändern."
     }
   },
   "selector": {

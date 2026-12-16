@@ -51,8 +51,10 @@ short head clean (``WorkPause`` → ``Clean`` → ``WorkPause`` →
 :attr:`XtoolStatus.CLEANING` so those maintenance pauses do not read as
 user pauses.
 
-This first iteration is read-only: no config writes, job control or
-firmware flashing.
+Writes follow Studio's DT002 extension v0.7.5: job control on
+``/v1/project/device/control``, cancelling on ``/v1/project/task/cancel``,
+the fill light, waking up and the settings of Studio's device panel.
+No firmware flashing.
 """
 
 from __future__ import annotations
@@ -60,6 +62,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import math
 from typing import Any
 
 from ...const import XtoolStatus
@@ -80,6 +83,14 @@ DT002_PATH_TEMP_HUMIDITY = "/v1/project/device/temp-humity"
 DT002_PATH_PRINTER_HEAD = "/v1/project/device/printer-head-param"
 DT002_PATH_TASK_LIST = "/v1/project/task/list"
 DT002_PATH_CONFIG_ALL = "/v1/project/device/config/all"
+DT002_PATH_FILL_LIGHT = "/v1/project/device/fill-light"
+
+# Write routes (Studio's processingControl / cancelTask / setFillLight /
+# deviceWakeup / setConfigs).
+DT002_PATH_CONTROL = "/v1/project/device/control"
+DT002_PATH_TASK_CANCEL = "/v1/project/task/cancel"
+DT002_PATH_WAKE_UP = "/v1/project/sleep-wakeup"
+DT002_PATH_CONFIG = "/v1/platform/device/config"
 
 # Push routing keys.
 DT002_PUSH_STATE = "/v1/platform/device/state"
@@ -139,6 +150,41 @@ _PROCESS_ACTION_EVENTS: dict[str, str] = {
 }
 _AUTO_CLEAN_GRACE_SECONDS = 2.0
 DT002_PUSH_CLEAN_START = "/v1/project/clean/start"
+DT002_PUSH_CLEAN_RESULT = "/v1/project/clean/result"
+
+# The buttons of Studio's print page: Pause while printing, Continue
+# while paused, Start for a job waiting on the printer, Cancel in every
+# job step but drying and cutting. Studio's PRINT guard refuses them in
+# every other mode.
+_JOB_ACTION_MODES: dict[str, frozenset[str]] = {
+    "pause": frozenset({"WorkPlay"}),
+    "resume": frozenset({"WorkPause", "WorkRollPause"}),
+    "start": frozenset({"WorkReady"}),
+    "cancel": frozenset({"WorkReady", "WorkPlay", "WorkPause", "WorkRollPause", "WorkBaking"}),
+}
+# A head clean in these is the firmware's own, mid-job
+_JOB_MODES = frozenset({"WorkPlay", "WorkPause", "WorkRollPause"})
+# Studio's ``isInProcessing``: its settings are locked then
+_PROCESSING_MODES = frozenset({"WorkPlay", "WorkReady", "WorkPause", "WorkDrying", "WorkBaking"})
+# Studio's busy table for the fill light
+_FILL_LIGHT_BUSY_MODES = frozenset({"Scan", "Measure", "Calibration"})
+# Studio's SKUs with a second ink road (DOUBLE_UV, SINGLE_DTG,
+# DOUBLE_UV_DTG); SINGLE_UV is 0
+_SKUS_WITH_TWO_ROADS = frozenset({1, 2, 3})
+
+# The key of the error to raise and its placeholders
+Refusal = tuple[str, dict[str, str]]
+
+# Job actions → Studio's ``processingControl`` actions. ``start`` begins
+# a job that waits on the printer (``WorkReady``).
+_DT002_JOB_ACTIONS: dict[str, str] = {
+    "pause": "PAUSE",
+    "resume": "RESUME",
+    "start": "START",
+}
+
+# Studio's air purifier switch writes this speed for on, 0 for off.
+DT002_AIR_PURIFIER_ON_SPEED = 500
 
 # Cartridge colour codes: ``serial[6:8]`` = <ink type><colour>.
 _INK_TYPE_NAMES: dict[str, str] = {"U": "UV", "D": "DTG"}
@@ -177,6 +223,35 @@ def cartridge_percent(remain_ml: Any, full_ml: Any) -> float | None:
     return round(max(0.0, min(100.0, remain_ml / full_ml * 100.0)), 1)
 
 
+def maintenance_refusal(maint: dict[str, Any], sku: int | None) -> Refusal | None:
+    """Studio's moisturizing-fluid and waste-tank checks before a job goes on.
+
+    The fluid of ink road 1, and of road 2 on the SKUs that have one,
+    must be in place and not insufficient (``level`` 1); the waste tank
+    in place and not full (``level`` 2). Studio also refuses when the
+    data is missing; here only what the printer reports counts.
+    """
+    moisturizing = maint.get("moisturizing")
+    if isinstance(moisturizing, list):
+        roads = (0, 1) if sku in _SKUS_WITH_TWO_ROADS else (0,)
+        for index in roads:
+            entry = moisturizing[index] if index < len(moisturizing) else None
+            if not isinstance(entry, dict):
+                continue
+            number = {"number": str(index + 1)}
+            if entry.get("exist") is False:
+                return "job_moisturizing_missing", number
+            if entry.get("level") == 1:
+                return "job_moisturizing_low", number
+    waste = maint.get("waste")
+    if isinstance(waste, dict):
+        if waste.get("exist") is False:
+            return "job_waste_tank_missing", {}
+        if waste.get("level") == 2:
+            return "job_waste_tank_full", {}
+    return None
+
+
 def _num(value: Any) -> float | None:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
@@ -195,7 +270,9 @@ class DT002WSV2Protocol(WSV2Protocol):
         "print_head_temperatures", "active_alarms",
         "job_name", "job_progress", "job_time_remaining",
         "queued_jobs", "air_purifier_runtime_seconds",
-        "uv_lamp_runtime_seconds",
+        "uv_lamp_runtime_seconds", "fill_light_on",
+        "fill_light_auto_off_seconds", "air_purifier_on",
+        "can_pause_job", "can_resume_job", "can_start_job", "can_cancel_job",
     )
 
     def __init__(self, host: str, port: int | None = None) -> None:
@@ -214,6 +291,13 @@ class DT002WSV2Protocol(WSV2Protocol):
         # Pause-event debounce (see ``_PROCESS_ACTION_EVENTS``).
         self._pending_pause: asyncio.TimerHandle | None = None
         self._user_paused = False
+        # The firmware's state-machine mode, as pushed
+        self._dt002_mode: str | None = None
+        # The firmware's own head clean during a job, until it goes on
+        self._job_cleaning = False
+        self._clean_done: asyncio.TimerHandle | None = None
+        # Studio's SKU (0 single UV, 1 single DTG, 2 dual UV, 3 UV + DTG)
+        self._sku: int | None = None
 
     # --- Push-cache drain -----------------------------------------------
 
@@ -239,6 +323,11 @@ class DT002WSV2Protocol(WSV2Protocol):
         if isinstance(data, dict):
             info.device_name = str(data.get("deviceName") or "")
             info.serial_number = str(data.get("sn") or "")
+            sku = data.get("sku")
+            if isinstance(sku, str) and sku.strip().isdigit():
+                sku = int(sku)
+            if isinstance(sku, int) and not isinstance(sku, bool):
+                self._sku = sku
             firmware = data.get("firmware")
             if isinstance(firmware, dict):
                 info.main_firmware = str(firmware.get("version") or "")
@@ -315,6 +404,11 @@ class DT002WSV2Protocol(WSV2Protocol):
         peripherals = await self._get(DT002_PATH_PERIPHERAL_STATUS)
         if isinstance(peripherals, dict):
             self._apply_peripheral_status(peripherals)
+        # The O1 pushes no fill-light change; its own auto-off and the
+        # button on the printer switch it too.
+        light = await self._get(DT002_PATH_FILL_LIGHT)
+        if isinstance(light, dict) and isinstance(light.get("on"), bool):
+            self._latest["fill_light_on"] = light["on"]
 
         if tick % _CONSUMABLES_POLL_EVERY == 0:
             ink = await self._get(DT002_PATH_INK_TANK)
@@ -466,6 +560,7 @@ class DT002WSV2Protocol(WSV2Protocol):
                 self._publish_task()
             else:
                 self._clear_task()
+            self._update_job_actions()
         history = data.get("history_tasks")
         if isinstance(history, list):
             finished = [
@@ -499,6 +594,7 @@ class DT002WSV2Protocol(WSV2Protocol):
 
     def _clear_task(self) -> None:
         self._active_task = {}
+        self._update_job_actions()
         self._latest["job_name"] = None
         self._latest["job_progress"] = None
         self._latest["job_time_remaining"] = None
@@ -514,8 +610,18 @@ class DT002WSV2Protocol(WSV2Protocol):
             value = cfg.get(src)
             if isinstance(value, int) and not isinstance(value, bool):
                 self._latest[dst] = value
+        self._apply_settings(cfg)
+
+    def _apply_settings(self, cfg: dict[str, Any]) -> None:
+        """The settings Studio's device panel shows."""
         if isinstance(cfg.get("beepEnable"), bool):
             self._latest["beep_enabled_v2"] = cfg["beepEnable"]
+        speed = cfg.get("airPurifierSpeed")
+        if isinstance(speed, int) and not isinstance(speed, bool):
+            self._latest["air_purifier_on"] = speed > 0
+        auto_off = cfg.get("fillLightAutoOffTime")
+        if isinstance(auto_off, int) and not isinstance(auto_off, bool):
+            self._latest["fill_light_auto_off_seconds"] = auto_off
 
     def _apply_alarms(self, alarms: Any) -> None:
         if not isinstance(alarms, list):
@@ -532,6 +638,117 @@ class DT002WSV2Protocol(WSV2Protocol):
             })
         self._latest["active_alarms"] = active
         self._latest["alarm_present"] = bool(active)
+
+    # --- Controls ---------------------------------------------------------
+
+    def _job_task_id(self) -> str:
+        return str(self._active_task.get("id") or "")
+
+    def _update_job_actions(self) -> None:
+        """Which of Studio's print-page buttons it would show now.
+
+        A pause the firmware makes for its own head clean is not one to
+        continue: Continue waits until no clean follows the pause.
+        """
+        mode = self._dt002_mode
+        has_task = bool(self._job_task_id())
+        settling = self._pending_pause is not None or self._job_cleaning
+        modes = _JOB_ACTION_MODES
+        self._latest["can_pause_job"] = mode in modes["pause"]
+        self._latest["can_resume_job"] = mode in modes["resume"] and not settling
+        self._latest["can_start_job"] = mode in modes["start"]
+        self._latest["can_cancel_job"] = has_task and (
+            mode in modes["cancel"] or (mode == "Clean" and self._job_cleaning)
+        )
+
+    def job_refusal(self, action: str) -> Refusal | None:
+        """Why Studio would not offer ``action`` now."""
+        if not self._latest.get(f"can_{action}_job"):
+            if action == "cancel":
+                return "no_print_job", {}
+            return f"job_cannot_{action}", {}
+        return None
+
+    async def job_precheck(self, action: str) -> Refusal | None:
+        """Studio's checks before ``action``, the firmware's state read fresh.
+
+        Start and Continue are both Studio's ``continueProcess``, which
+        checks in this order: the lid is closed, the moisturizing fluid
+        and the waste tank are in order, and no white-ink stirring pause
+        is running. Studio also checks the ink cartridges against its
+        slot table per SKU and job, and roll or DTF accessories; those
+        are left to the printer, which checks them too.
+        """
+        refusal = self.job_refusal(action)
+        if refusal is not None or action not in ("resume", "start"):
+            return refusal
+        peripherals = await self._get(DT002_PATH_PERIPHERAL_STATUS)
+        if isinstance(peripherals, dict):
+            self._apply_peripheral_status(peripherals)
+            if peripherals.get("lid") is True:
+                return "job_lid_open", {}
+        maint = await self._get(DT002_PATH_MAINTENANCE_TANK)
+        if isinstance(maint, dict):
+            self._apply_maintenance_tank(maint)
+            refusal = maintenance_refusal(maint, self._sku)
+            if refusal is not None:
+                return refusal
+        ink = await self._get(DT002_PATH_INK_TANK)
+        if isinstance(ink, dict):
+            self._apply_ink_tank(ink)
+            stirring = ink.get("whiteStireStatus")
+            if isinstance(stirring, dict) and stirring.get("active") is True:
+                remain = _num(stirring.get("remainSec"))
+                seconds = math.ceil(remain) if remain is not None and remain >= 0 else 0
+                return "job_white_ink_stirring", {"seconds": str(seconds)}
+        return None
+
+    async def control_job(self, action: str) -> Any:
+        """``pause``, ``resume`` or ``start`` (Studio's processingControl),
+        or ``cancel`` (Studio's cancelTask, for the current task)."""
+        if action == "cancel":
+            return await self.request(
+                DT002_PATH_TASK_CANCEL, "POST",
+                data={"id": self._job_task_id()},
+            )
+        return await self.request(
+            DT002_PATH_CONTROL, "POST",
+            params={"action": _DT002_JOB_ACTIONS[action]},
+        )
+
+    def fill_light_refusal(self) -> Refusal | None:
+        """Studio's busy table: no fill light while scanning or measuring."""
+        if self._dt002_mode in _FILL_LIGHT_BUSY_MODES:
+            return "fill_light_busy", {}
+        return None
+
+    def setting_refusal(self) -> Refusal | None:
+        """Studio locks the fill light's auto-off while a job runs
+        (``isInProcessing``); the buzzer and air purifier it leaves open."""
+        mode = self._dt002_mode
+        if mode in _PROCESSING_MODES or (mode == "Cutting" and self._latest.get("queued_jobs")):
+            return "setting_locked_while_printing", {}
+        return None
+
+    async def set_fill_light(self, on: bool) -> Any:
+        """Studio's setLightState: ``{action: "on" | "off"}``."""
+        result = await self.request(
+            DT002_PATH_FILL_LIGHT, "POST",
+            data={"action": "on" if on else "off"},
+        )
+        self._latest["fill_light_on"] = on
+        return result
+
+    async def wake_up(self) -> Any:
+        """Studio's deviceWakeup, which it sends on every connect."""
+        return await self.request(DT002_PATH_WAKE_UP, "GET")
+
+    async def set_config(self, key: str, value: Any) -> Any:
+        """Studio's setConfigs: a flat body, booleans as booleans."""
+        result = await self.request(DT002_PATH_CONFIG, "PUT", data={key: value})
+        # The settings are read back only every ~5 min
+        self._apply_settings({key: value})
+        return result
 
     # --- Push dispatch ----------------------------------------------------
 
@@ -554,13 +771,19 @@ class DT002WSV2Protocol(WSV2Protocol):
             if isinstance(payload, dict):
                 mode = payload.get("mode")
                 if isinstance(mode, str):
+                    previous, self._dt002_mode = self._dt002_mode, mode
                     if mode == "Clean":
                         self._cancel_pending_pause()
+                        if previous in _JOB_MODES:
+                            self._job_cleaning = True
+                    elif mode not in _JOB_ACTION_MODES["resume"]:
+                        self._end_job_clean()
                     status = DT002_MODE_MAP.get(mode)
                     if status is None:
                         _LOGGER.debug("DT002 unknown mode %r", mode)
                         status = XtoolStatus.UNKNOWN
                     self._latest["status"] = status
+                    self._update_job_actions()
             return
         if url == DT002_PUSH_ALARM:
             self._apply_alarms(payload)
@@ -636,6 +859,7 @@ class DT002WSV2Protocol(WSV2Protocol):
                 self._clear_task()
                 return
             self._publish_task()
+            self._update_job_actions()
             return
         if url == DT002_PUSH_PROCESS:
             content = item.get("content")
@@ -670,6 +894,15 @@ class DT002WSV2Protocol(WSV2Protocol):
         if url == DT002_PUSH_CLEAN_START:
             # Automatic mid-print head clean — swallow the pause before it.
             self._cancel_pending_pause()
+            if self._dt002_mode in _JOB_MODES or self._dt002_mode == "Clean":
+                self._job_cleaning = True
+                self._update_job_actions()
+            return
+        if url == DT002_PUSH_CLEAN_RESULT:
+            # The firmware goes on printing right after; a job still
+            # paused a moment later can be continued.
+            if self._job_cleaning:
+                self._schedule_clean_done()
             return
         if url == DT002_PUSH_TASK_LIST_UPDATE:
             # Queue changed — force the next poll to refresh it.
@@ -688,19 +921,56 @@ class DT002WSV2Protocol(WSV2Protocol):
         self._pending_pause = loop.call_later(
             _AUTO_CLEAN_GRACE_SECONDS, self._emit_user_pause, task_id,
         )
+        self._update_job_actions()
 
     def _cancel_pending_pause(self) -> None:
         if self._pending_pause is not None:
             self._pending_pause.cancel()
             self._pending_pause = None
+            self._update_job_actions()
 
     def _emit_user_pause(self, task_id: str) -> None:
         self._pending_pause = None
         self._user_paused = True
+        self._update_job_actions()
         self._maybe_emit_job_event(
             "paused", task_id, {"task_id": task_id} if task_id else None,
         )
+        self._notify_from_timer()
+
+    def _notify_from_timer(self) -> None:
+        """Show what a timer changed at once, as a push would."""
+        notify = self._push_notify
+        if notify is not None:
+            try:
+                notify()
+            except Exception as err:
+                _LOGGER.debug("DT002 push_notify callback failed: %s", err)
+
+    def _schedule_clean_done(self) -> None:
+        if self._clean_done is not None:
+            self._clean_done.cancel()
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            self._end_job_clean()
+            return
+        self._clean_done = loop.call_later(_AUTO_CLEAN_GRACE_SECONDS, self._clean_done_timer)
+
+    def _clean_done_timer(self) -> None:
+        self._clean_done = None
+        self._end_job_clean()
+        self._notify_from_timer()
+
+    def _end_job_clean(self) -> None:
+        if self._clean_done is not None:
+            self._clean_done.cancel()
+            self._clean_done = None
+        if self._job_cleaning:
+            self._job_cleaning = False
+            self._update_job_actions()
 
     async def disconnect(self) -> None:
         self._cancel_pending_pause()
+        self._end_job_clean()
         await super().disconnect()

@@ -2940,6 +2940,10 @@ V2 encrypted discovery answers with `deviceCode:"DT002"`,
 `platformVersion:"2.0"`, `firmwareVersion:"40.101.013.01.ht1"` and a
 `wifiSignal` field. `DT002` / `Omni Printer O1` identify the device.
 
+Firmware `40.101.015.01.ht9` enforces pairing: a client without a
+token gets `406 need button confirm` on `/v1/user/parity` until the
+button on the printer is pressed.
+
 ### Read routes
 
 All are frames on the instruction channel (`method:"GET"`).
@@ -3016,12 +3020,50 @@ automatic when `clean/start` follows within ~2 s.
 
 ### Write surface
 
-Not verified on hardware yet. The bundle drives jobs through
-`/v1/project/device/control` (POST, `action`), config through
-`PUT /v1/platform/device/config`, the fill light through
-`POST /v1/project/device/fill-light`, and exposes maintenance routes
-(`/v1/project/maintain/*`, pumps, `/v1/project/debug/mcode`) that
-should not be automated.
+As Studio's DT002 extension v0.7.5 sends them. Confirmed on firmware
+`40.101.015.01.ht9`: the fill light on / off, `airPurifierSpeed`, and
+reading them back from `GET /v1/project/device/fill-light` and
+`/v1/project/device/config/all`. The job controls, wake-up,
+`beepEnable` and `fillLightAutoOffTime` are not yet confirmed against
+a printer.
+
+| Request | Body / params | Studio |
+|---|---|---|
+| POST `/v1/project/device/control?action=<PAUSE\|RESUME\|START>` | — | `processingControl`: pause, continue a paused job, start a job that waits on the printer (`WorkReady`) |
+| POST `/v1/project/task/cancel` | `{id}` — the task's `id` from `/v1/project/task/list` | `cancelTask`; Studio's way to stop the running job |
+| POST `/v1/project/device/fill-light` | `{action:"on"\|"off"}` | `setLightState`. The light has no brightness setting in Studio; the O1 pushes no change |
+| GET `/v1/project/sleep-wakeup` | — | `deviceWakeup`, sent on every connect |
+| PUT `/v1/platform/device/config` | flat `{key: value}`, booleans as booleans | `setConfigs`. Studio's device panel writes `beepEnable` (bool), `airPurifierSpeed` (500 on, 0 off), `fillLightAutoOffTime` (seconds; 0 = always on, Studio offers 1-600 min) and `offlinePrintEnable` (bool). `/v1/project/device/config/all` reads them back |
+
+When Studio offers what, by the `mode` of `/v1/platform/device/state`:
+
+| Action | Modes |
+|---|---|
+| Pause | `WorkPlay` |
+| Continue (`RESUME`) | `WorkPause`, `WorkRollPause` — not while the firmware pauses for its own head clean (`pause` record, then `/v1/project/clean/start` within ~2 s, `Clean`, back to `WorkPause` and `WorkPlay`); a job still paused ~2 s after `/v1/project/clean/result` can be continued |
+| Start | `WorkReady` |
+| Cancel | `WorkReady`, `WorkPlay`, `WorkPause`, `WorkRollPause`, `WorkBaking`, and during that head clean; needs the task `id` |
+| Fill light | every mode but `Scan`, `Measure` and `Calibration` |
+| `fillLightAutoOffTime` | not while processing: `WorkPlay`, `WorkReady`, `WorkPause`, `WorkDrying`, `WorkBaking`, or `Cutting` with tasks queued. `beepEnable` and `airPurifierSpeed` stay open |
+
+Before Start and Continue (both Studio's `continueProcess`), Studio reads
+the state fresh and refuses when:
+
+1. the lid is open (`lid:true` in `/v1/project/device/peripheral-status`);
+2. a moisturizing fluid of `/v1/project/device/maintenance-tank` has
+   `exist:false` or `level:1` (insufficient) — index 0 always, index 1
+   too on the SKUs with a second ink road (`sku` 1, 2, 3 of
+   `machine-info`; 0 is single UV);
+3. the waste tank has `exist:false` or `level:2` (full);
+4. `whiteStireStatus.active` of `/v1/project/device/ink-tank` is true —
+   the white ink is stirred, `remainSec` seconds left.
+
+Studio also checks the ink cartridges against its slot table per SKU and
+job, and roll or DTF accessories; the printer checks those too.
+
+The bundle also exposes maintenance routes (`/v1/project/maintain/*`,
+pumps, print-head cooling, `/v1/project/debug/mcode`) that should not be
+automated.
 
 
 ## X1 protocol (JS001)

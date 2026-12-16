@@ -34,7 +34,7 @@ Home Assistant integration for xTool laser cutters, engravers, fiber-laser welde
 | V1 firmware | F1, F1 Ultra, F1 Ultra V2 (GS003), F1 Lite (GS005), F2, F2 Ultra, F2 Ultra Single, F2 Ultra UV, M1, M1 Ultra, MetalFab (HJ003), P1, P2, P2S, P3, Apparel Printer (DT001), Apparel Printer Plus (DT003) |
 | V2 firmware | F1, F1 Ultra, F1 Ultra V2 (GS003), F1 Lite (GS005), F2 family, F2 Ultra UV Class 1 (GS009-CLASS-1), Retail Marker (GS008), M1 Ultra, M2 (JS002), P2S, P3, MetalFab, Apparel Printer, Apparel Printer Plus (DT003), O1 Omni (DT002), X1 (JS001) |
 
-Whether a laser runs V1 or V2 firmware is detected automatically. O1 Omni (DT002) support is read-only for now: status, consumables, doors, environment, print queue, alarms, job events and the firmware-update check.
+Whether a laser runs V1 or V2 firmware is detected automatically. O1 Omni (DT002) support covers status, consumables, doors, environment, print queue, alarms, job events and the firmware-update check, plus pausing, resuming, starting and cancelling prints, waking the printer, the fill light and the printer settings. Prints themselves are still sent from xTool Studio.
 
 **X1 (JS001).** Pairs with a button press (see [Pairing](#pairing-newer-v2-firmware)): the X1 waits only about 15 seconds for it, so start the setup standing at the laser. Checked on an X1 with firmware 40.140.003.01.ht18; job events and the job buttons follow Studio but have not run during a job yet. The X1 shows a connected SafetyPro AP2 and Fire Safety Set 2 as their own devices: the AP2 with its filters, Air cleaner running and a Purifier level select (Off, 1-4 or Auto, as Studio sets it; Auto lets it follow the laser), the Fire Safety Set 2 read only. A fire alarm of the X1 fires the Fire warning event. With **Enable firmware updates** on, new firmware for the X1 and for its AP2 and Fire Safety Set 2 is installed as Studio installs it (the X1 restarts to install its own; the update finishes once it is back and idle). Checked on an X1: 40.140.003.01.ht18 to 40.140.003.21 (a 350 MB package) took about 6 minutes from Home Assistant. Accessory firmware has not been installed yet: none newer has been released for the AP2 or the Fire Safety Set 2.
 
@@ -169,6 +169,7 @@ One fan entity: Off, Manual speeds 1-4 and the presets **Auto Regular** and **Au
 | Access control | As xTool Studio: each job needs the access-control check at the machine, and autofocus, framing and offline processing are off. Only on the units Studio offers it on, see below. Disabled by default |
 | Device sleep | **V2 firmware, F1 / F2 family.** The laser sleeps when idle (xTool recommends keeping it on) |
 | Smart trial run check | **X1.** Before a job with the 20 W diode, 30 W fiber or 60 W MOPA module, the X1 checks for anomalies first (Studio's setting) |
+| Air purifier | **O1 Omni.** The built-in air purifier, as Studio's switch |
 
 #### Access control
 
@@ -198,6 +199,7 @@ The F2 Ultra UV (Class 1) has it on every unit. Until the laser has reported its
 | Crop width / height / center X / center Y | **F2 Ultra UV** main camera: the part of the work surface shown, in mm (default: the calibrated 200 × 200 mm; 0 = as wide as the photo reaches) |
 | Air-Assist gear (cut / engrave) | Default gear for the next job (0-4) |
 | Display brightness | Touchscreen brightness |
+| Fill-light auto-off | **O1 Omni.** Minutes until the fill light turns itself off (0 = it stays on, up to 600). Locked during a job, as in Studio |
 | Tilt threshold / Movement threshold | Sensor sensitivities |
 | Work area limit (left / right / up / down) | Work-area limits in mm |
 | Focus height | **F2 Ultra UV.** The material thickness the laser is focused on (0-150 mm). Setting it moves the head like Studio's manual focus; refused during a job, while focusing or measuring, on an error, and with the inner engraving lens |
@@ -255,7 +257,7 @@ data:
 
 | Entity | Description |
 |---|---|
-| Fill light | Dimmable work light (0-100 %) |
+| Fill light | Dimmable work light (0-100 %). **O1 Omni:** on / off, as in Studio; not while it scans, measures or calibrates |
 | Fill light front / Fill light back | **F2 family.** The two fill lights, each on its own |
 | Fill light left / right / close | **X1.** The three lights Studio uses for photos, each on its own. The close light goes up to 50 %, as in Studio |
 
@@ -281,6 +283,8 @@ The P2's cameras are straightened with its own calibration. Each has Crop preset
 | Entity | Description |
 |---|---|
 | Pause / Resume job / Cancel | Job control |
+| Pause print / Resume print / Start print / Cancel print | **O1 Omni.** Studio's job controls, each available only while Studio offers it (Resume print not while the printer pauses for its own head clean). Start print starts a job that waits on the printer. Start and Resume make Studio's checks first: lid closed, moisturizing fluid and waste ink tank in order, no white-ink stirring |
+| Wake up | **O1 Omni.** Wakes a sleeping printer |
 | Home all axes / Home XY / Home Z / Home laser / Z-axis homing | Homing |
 | Measure distance | IR distance measurement |
 | Sync blade | **M1 Ultra.** Turns the multi-function carriage so it identifies its blade (shown in Blade); refused until the axes are homed. Only while the multi-function carriage is fitted |

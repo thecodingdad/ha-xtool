@@ -70,8 +70,9 @@ from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.util import dt as dt_util
 
-from ...const import BRIGHTNESS_HA_MAX, DOMAIN, task_id_value
+from ...const import BRIGHTNESS_HA_MAX, DOMAIN, XtoolStatus, task_id_value
 from .protocol import round_focus
+from .protocol_dt002 import DT002_AIR_PURIFIER_ON_SPEED
 from ...coordinator import XtoolCoordinator
 from ...entity import (
     XtoolEntity,
@@ -2979,6 +2980,165 @@ class WSV2Connection(XtoolEntity, SensorEntity):
         return d.connection if d is not None else None
 
 
+# --- O1 Omni controls ----------------------------------------------------
+
+
+def _raise_refusal(refusal: tuple[str, dict[str, str]] | None) -> None:
+    if refusal is not None:
+        key, placeholders = refusal
+        raise HomeAssistantError(
+            translation_domain=DOMAIN,
+            translation_key=key,
+            translation_placeholders=placeholders or None,
+        )
+
+
+class _DT002JobButton(_WSV2Button):
+    """A button of Studio's print page, available while Studio shows it."""
+
+    def __init__(
+        self, coordinator: XtoolCoordinator, key: str, icon: str, action: str,
+    ) -> None:
+        super().__init__(coordinator, key, icon)
+        self._job_action = action
+
+    @property
+    def available(self) -> bool:
+        data = self.coordinator.data
+        return (
+            super().available
+            and data is not None
+            and getattr(data, f"can_{self._job_action}_job")
+        )
+
+    async def _action(self) -> None:
+        protocol = self.coordinator.protocol
+        _raise_refusal(await protocol.job_precheck(self._job_action))
+        await protocol.control_job(self._job_action)
+
+
+def _dt002_job_buttons(coordinator: XtoolCoordinator) -> list[ButtonEntity]:
+    return [
+        _DT002JobButton(coordinator, "pause_print", "mdi:pause", "pause"),
+        _DT002JobButton(coordinator, "resume_print", "mdi:play", "resume"),
+        # A job sent from Studio that waits on the printer
+        _DT002JobButton(coordinator, "start_print", "mdi:printer-pos-play", "start"),
+        _DT002JobButton(coordinator, "cancel_print", "mdi:stop", "cancel"),
+    ]
+
+
+class _DT002WakeUp(_WSV2Button):
+    """Wake the printer from sleep, as Studio does when it connects."""
+
+    def __init__(self, coordinator: XtoolCoordinator) -> None:
+        super().__init__(coordinator, "wake_up", "mdi:sleep-off")
+
+    @property
+    def available(self) -> bool:
+        data = self.coordinator.data
+        return (
+            super().available
+            and data is not None
+            and data.status == XtoolStatus.SLEEPING
+        )
+
+    async def _action(self) -> None:
+        await self.coordinator.protocol.wake_up()
+
+
+class _DT002FillLight(XtoolEntity, LightEntity):
+    """The O1's fill light: on or off, as Studio switches it."""
+
+    _attr_translation_key = "fill_light"
+    _attr_color_mode = ColorMode.ONOFF
+    _attr_supported_color_modes = {ColorMode.ONOFF}
+
+    def __init__(self, coordinator: XtoolCoordinator) -> None:
+        super().__init__(coordinator)
+        self._set_unique_id("fill_light")
+
+    @property
+    def is_on(self) -> bool | None:
+        data = self.coordinator.data
+        return None if data is None else data.fill_light_on
+
+    async def _write(self, on: bool) -> None:
+        _raise_refusal(self.coordinator.protocol.fill_light_refusal())
+        await self.coordinator.async_write(
+            {"fill_light_on": on},
+            self.coordinator.protocol.set_fill_light(on),
+        )
+
+    async def async_turn_on(self, **kwargs: Any) -> None:
+        await self._write(True)
+
+    async def async_turn_off(self, **kwargs: Any) -> None:
+        await self._write(False)
+
+
+class _DT002AirPurifierSwitch(XtoolEntity, SwitchEntity):
+    """The O1's built-in air purifier, as Studio's device panel sets it."""
+
+    _attr_translation_key = "air_purifier"
+
+    def __init__(self, coordinator: XtoolCoordinator) -> None:
+        super().__init__(coordinator)
+        self._set_unique_id("air_purifier")
+
+    @property
+    def is_on(self) -> bool | None:
+        data = self.coordinator.data
+        return None if data is None else data.air_purifier_on
+
+    async def _write(self, on: bool) -> None:
+        await self.coordinator.async_write(
+            {"air_purifier_on": on},
+            self.coordinator.protocol.set_config(
+                "airPurifierSpeed", DT002_AIR_PURIFIER_ON_SPEED if on else 0,
+            ),
+        )
+
+    async def async_turn_on(self, **kwargs: Any) -> None:
+        await self._write(True)
+
+    async def async_turn_off(self, **kwargs: Any) -> None:
+        await self._write(False)
+
+
+class _DT002FillLightAutoOff(XtoolEntity, NumberEntity):
+    """Minutes until the fill light switches itself off; 0 keeps it on
+    (Studio's Always on). Studio offers 1-600 minutes and stores
+    seconds."""
+
+    _attr_translation_key = "fill_light_auto_off"
+    _attr_entity_category = EntityCategory.CONFIG
+    _attr_icon = "mdi:lightbulb-auto"
+    _attr_mode = NumberMode.BOX
+    _attr_native_min_value = 0
+    _attr_native_max_value = 600
+    _attr_native_step = 1
+    _attr_native_unit_of_measurement = UnitOfTime.MINUTES
+
+    def __init__(self, coordinator: XtoolCoordinator) -> None:
+        super().__init__(coordinator)
+        self._set_unique_id("fill_light_auto_off")
+
+    @property
+    def native_value(self) -> float | None:
+        data = self.coordinator.data
+        if data is None or data.fill_light_auto_off_seconds is None:
+            return None
+        return round(data.fill_light_auto_off_seconds / 60)
+
+    async def async_set_native_value(self, value: float) -> None:
+        _raise_refusal(self.coordinator.protocol.setting_refusal())
+        seconds = int(value) * 60
+        await self.coordinator.async_write(
+            {"fill_light_auto_off_seconds": seconds},
+            self.coordinator.protocol.set_config("fillLightAutoOffTime", seconds),
+        )
+
+
 def build_wsv2_sensors(coordinator: XtoolCoordinator) -> list[SensorEntity]:
     entities: list[SensorEntity] = [
         XtoolSensor(coordinator, description)
@@ -3219,6 +3379,13 @@ def build_wsv2_switches(coordinator: XtoolCoordinator) -> list[SwitchEntity]:
             for key, config_key, state_attr in baseline_switches
             if settings is None or config_key in settings
         )
+    if model.has_print_controls:
+        entities.extend([
+            _WSV2ConfigSwitch(
+                coordinator, "beep_enable", "beepEnable", "beep_enabled_v2",
+            ),
+            _DT002AirPurifierSwitch(coordinator),
+        ])
     if model.has_flame_alarm:
         # Disabled by default in the entity registry — disabling
         # this switch means no flame alarm will be triggered per
@@ -3353,6 +3520,8 @@ def build_wsv2_numbers(coordinator: XtoolCoordinator) -> list[NumberEntity]:
     model = coordinator.model
     if model.is_read_only:
         entities = []
+    if model.has_print_controls:
+        entities.append(_DT002FillLightAutoOff(coordinator))
     if getattr(model, "has_focus_control", False) and not model.is_read_only:
         entities.append(WSV2FocusHeight(coordinator))
     # ``air_assist_gear_cut`` + ``air_assist_gear_engrave`` migrated
@@ -3436,6 +3605,8 @@ def build_wsv2_selects(coordinator: XtoolCoordinator) -> list[SelectEntity]:
 
 def build_wsv2_lights(coordinator: XtoolCoordinator) -> list[LightEntity]:
     model = coordinator.model
+    if model.has_print_controls:
+        return [_DT002FillLight(coordinator)]
     if model.named_fill_lights:
         return [
             WSV2NamedFillLight(coordinator, name, full, highest)
@@ -3492,6 +3663,9 @@ def build_wsv2_buttons(coordinator: XtoolCoordinator) -> list[ButtonEntity]:
             WSV2ResumeJob(coordinator),
             WSV2CancelJob(coordinator),
         ])
+    if coordinator.model.has_print_controls:
+        entities.extend(_dt002_job_buttons(coordinator))
+        entities.append(_DT002WakeUp(coordinator))
     # XY-home + Move-to-origin only make sense on gantry models. Galvo
     # devices (F2 family, F1 portable …) have no XY motion path and
     # would only see ``code 1: failed`` if the buttons were pressed.

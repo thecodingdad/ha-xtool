@@ -1222,6 +1222,9 @@
       },
       "trial_run_check": {
         "name": "Smart trial run check"
+      },
+      "air_purifier": {
+        "name": "Air purifier"
       }
     },
     "number": {
@@ -1628,6 +1631,21 @@
       },
       "sync_blade": {
         "name": "Sync blade"
+      },
+      "pause_print": {
+        "name": "Pause print"
+      },
+      "resume_print": {
+        "name": "Resume print"
+      },
+      "start_print": {
+        "name": "Start print"
+      },
+      "cancel_print": {
+        "name": "Cancel print"
+      },
+      "wake_up": {
+        "name": "Wake up"
       }
     },
     "image": {
@@ -1879,6 +1897,42 @@
     },
     "feeder_laser_not_idle": {
       "message": "The feeder did not move: the laser is not idle."
+    },
+    "no_print_job": {
+      "message": "There is no print job to cancel."
+    },
+    "job_cannot_pause": {
+      "message": "The job was not paused: the printer is not printing."
+    },
+    "job_cannot_resume": {
+      "message": "The job did not continue: no job is paused, or the printer is cleaning its heads."
+    },
+    "job_cannot_start": {
+      "message": "The job did not start: no job is waiting on the printer."
+    },
+    "job_lid_open": {
+      "message": "The job did not start or continue: close the lid first."
+    },
+    "job_moisturizing_missing": {
+      "message": "The job did not start or continue: moisturizing fluid {number} is not in place."
+    },
+    "job_moisturizing_low": {
+      "message": "The job did not start or continue: moisturizing fluid {number} is insufficient."
+    },
+    "job_waste_tank_missing": {
+      "message": "The job did not start or continue: the waste ink tank is not in place."
+    },
+    "job_waste_tank_full": {
+      "message": "The job did not start or continue: the waste ink tank is full."
+    },
+    "job_white_ink_stirring": {
+      "message": "The job did not start or continue: the white ink is being stirred, try again in {seconds} s."
+    },
+    "fill_light_busy": {
+      "message": "The fill light cannot be switched while the printer scans, measures or calibrates."
+    },
+    "setting_locked_while_printing": {
+      "message": "This setting cannot be changed while a job runs."
     }
   },
   "selector": {
