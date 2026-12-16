@@ -999,6 +999,9 @@ class WSV2Protocol(XtoolProtocol):
                 await self.request(
                     WSV2_PATH_CAMERA_LIVE, "POST", params={"name": camera_name, "action": "start"},
                 )
+                heartbeat = asyncio.create_task(
+                    self._media_heartbeat(ws), name=f"xTool media heartbeat {camera_name}",
+                )
                 try:
                     buffer = b""
                     async for message in ws:
@@ -1011,6 +1014,9 @@ class WSV2Protocol(XtoolProtocol):
                     if session.taken_over:
                         raise LiveVideoTakenOver(camera_name)
                 finally:
+                    heartbeat.cancel()
+                    with contextlib.suppress(asyncio.CancelledError):
+                        await heartbeat
                     with contextlib.suppress(Exception):
                         await self.request(
                             WSV2_PATH_CAMERA_LIVE, "POST",
@@ -1777,6 +1783,33 @@ class WSV2Protocol(XtoolProtocol):
         finally:
             self._connected = False
 
+    def _heartbeat_frame(self) -> bytes:
+        """Studio's HEART_MESSAGE ping as a frame."""
+        # Field order matches Studio's HEART_MESSAGE template
+        # spread by ``{...HEART_MESSAGE, timestamp: Date.now()}``:
+        # type, method, url, transactionId, data, params, timestamp.
+        payload = {
+            "type": "request",
+            "method": "GET",
+            "url": "/v1/user/ping",
+            "transactionId": WSV2_PING_TRANSACTION_ID,
+            "data": {},
+            "params": {},
+            "timestamp": int(time.time() * 1000),
+        }
+        if self._session_token:
+            payload["sessionToken"] = self._session_token
+        return _encode_frame(_json_compact(payload).encode("utf-8"))
+
+    async def _media_heartbeat(self, ws: aiohttp.ClientWebSocketResponse) -> None:
+        """Studio's heartbeat on the media socket as well: the laser closes
+        a socket that sends nothing for about a minute, which ended the
+        live video every minute."""
+        with contextlib.suppress(ConnectionError):
+            while not ws.closed:
+                await asyncio.sleep(WSV2_HEARTBEAT_SECONDS)
+                await ws.send_bytes(self._heartbeat_frame())
+
     async def _heartbeat_loop(self) -> None:
         """Studio HEART_MESSAGE ping every ``WSV2_HEARTBEAT_SECONDS``.
 
@@ -1793,24 +1826,9 @@ class WSV2Protocol(XtoolProtocol):
                 await asyncio.sleep(WSV2_HEARTBEAT_SECONDS)
                 if self._ws_instr is None or self._ws_instr.closed:
                     return
-                # Field order matches Studio's HEART_MESSAGE template
-                # spread by ``{...HEART_MESSAGE, timestamp: Date.now()}``:
-                # type, method, url, transactionId, data, params, timestamp.
-                payload = {
-                    "type": "request",
-                    "method": "GET",
-                    "url": "/v1/user/ping",
-                    "transactionId": WSV2_PING_TRANSACTION_ID,
-                    "data": {},
-                    "params": {},
-                    "timestamp": int(time.time() * 1000),
-                }
-                if self._session_token:
-                    payload["sessionToken"] = self._session_token
                 self._heartbeat_pending = asyncio.Future()
-                frame = _encode_frame(_json_compact(payload).encode("utf-8"))
                 try:
-                    await self._ws_instr.send_bytes(frame)
+                    await self._ws_instr.send_bytes(self._heartbeat_frame())
                 except Exception as err:
                     _LOGGER.debug("V2 heartbeat send failed: %s", err)
                     self._heartbeat_pending = None
