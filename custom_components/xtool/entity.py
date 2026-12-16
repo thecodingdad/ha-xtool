@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Mapping
 from datetime import date, datetime
 from decimal import Decimal
+from typing import Any
 
 from homeassistant.components.sensor import RestoreSensor
 from homeassistant.core import callback
@@ -18,6 +20,18 @@ from .const import DOMAIN
 from .coordinator import XtoolCoordinator
 
 _MODEL_SLUG_RE = re.compile(r"[^a-z0-9]")
+
+
+def device_info_kwargs(info: DeviceInfo | Mapping[str, Any]) -> dict[str, Any]:
+    """The fields a device info sets, as keyword arguments.
+
+    Home Assistant 2026.12 made ``DeviceInfo`` a dataclass: unpacking it
+    with ``**`` logs a deprecation warning there and stops working in
+    2027.12. Before that it was a TypedDict, a plain dict at runtime,
+    which has no ``as_dict()``.
+    """
+    as_dict = getattr(info, "as_dict", None)
+    return as_dict() if callable(as_dict) else dict(info)
 
 
 def _platform_domain(entity: object) -> str:
