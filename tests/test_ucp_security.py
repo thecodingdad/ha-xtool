@@ -101,7 +101,7 @@ def test_stream_decoder_rejects_unknown_flags() -> None:
 
 def test_ucp_rejects_unsafe_identity_for_certificate_hostname() -> None:
     with pytest.raises(ValueError, match="TLS hostname"):
-        UcpProtocol(HOST, expected_serial_number="SN/name")
+        UcpProtocol(HOST, expected_serial_number="SN/name", verify_device_certificate=True)
 
 
 async def test_identity_selection_does_not_adopt_a_different_cached_identity() -> None:
@@ -197,7 +197,7 @@ async def test_concurrent_expired_session_calls_share_one_renewal() -> None:
 
 
 async def test_https_request_uses_verified_expected_serial_hostname() -> None:
-    protocol = UcpProtocol(HOST, expected_serial_number=SERIAL)
+    protocol = UcpProtocol(HOST, expected_serial_number=SERIAL, verify_device_certificate=True)
     session = _Session(_Response(200))
     protocol._session = session
     await protocol._post("/ucp.v1.DeviceService/ListDevices", {}, auth=False)
@@ -207,6 +207,60 @@ async def test_https_request_uses_verified_expected_serial_hostname() -> None:
     assert kwargs["server_hostname"] == f"{SERIAL.lower()}.xtooldevice.com"
     assert kwargs["ssl"].verify_mode == ssl.CERT_REQUIRED
     assert kwargs["ssl"].check_hostname is True
+
+
+async def test_initial_identity_probe_is_anonymous_before_serial_is_known() -> None:
+    protocol = UcpProtocol(HOST, verify_device_certificate=True)
+    session = _Session(_Response(200))
+    protocol._session = session
+    await protocol._post("/ucp.v1.DeviceService/ListDevices", {}, auth=False)
+    assert session.request is not None
+    kwargs = session.request[1]
+    assert "server_hostname" not in kwargs
+    assert kwargs["ssl"].verify_mode == ssl.CERT_NONE
+
+
+async def test_unverified_https_does_not_use_serial_as_sni() -> None:
+    protocol = UcpProtocol(HOST, expected_serial_number=SERIAL)
+    session = _Session(_Response(200))
+    protocol._session = session
+    await protocol._post("/ucp.v1.DeviceService/ListDevices", {}, auth=False)
+    assert session.request is not None
+    _, kwargs = session.request
+    assert "server_hostname" not in kwargs
+    assert kwargs["ssl"].verify_mode == ssl.CERT_NONE
+    assert kwargs["ssl"].check_hostname is False
+
+
+def test_unverified_mode_accepts_serial_not_safe_for_tls_hostname() -> None:
+    UcpProtocol(HOST, expected_serial_number="SN/name")
+
+
+@pytest.mark.parametrize("devices", [
+    [{"capability": True}],
+    [{"capability": {"device": []}}],
+    [{"capability": {"device": {"deviceCode": "DQ003", "sn": SERIAL}}}],
+])
+async def test_identify_skips_malformed_rows_and_selects_first_valid(devices) -> None:
+    protocol = UcpProtocol(HOST)
+    protocol._post = AsyncMock(return_value=(200, {"devices": devices + [
+        {"id": "first", "capability": {"device": {"deviceCode": "DQ003", "sn": SERIAL}}},
+        {"id": "second", "capability": {"device": {"deviceCode": "DQ003", "sn": "OTHER123"}}},
+    ]}))
+    await protocol._identify()
+    assert protocol._device_id == "first"
+    assert protocol.expected_serial_number == SERIAL
+
+
+async def test_identify_matches_stored_serial_among_multiple_rows() -> None:
+    protocol = UcpProtocol(HOST, expected_serial_number=SERIAL)
+    protocol._post = AsyncMock(return_value=(200, {"devices": [
+        {"id": "other", "capability": {"device": {"deviceCode": "DQ003", "sn": "OTHER123"}}},
+        {"id": "match", "capability": {"device": {"deviceCode": "DQ003", "sn": SERIAL}}},
+        {"id": "duplicate", "capability": {"device": {"deviceCode": "DQ003", "sn": SERIAL}}},
+    ]}))
+    await protocol._identify()
+    assert protocol._device_id == "match"
 
 
 async def test_http_redirect_is_rejected_at_transport_boundary() -> None:
@@ -230,3 +284,23 @@ async def test_end_stream_metadata_cannot_authorize_pairing() -> None:
     )]
     assert events == []
     assert protocol._session_token == ""
+    assert session.request is not None
+    assert "server_hostname" not in session.request[1]
+    assert session.request[1]["ssl"].verify_mode == ssl.CERT_NONE
+
+
+async def test_verified_stream_uses_serial_hostname_and_ca_validation() -> None:
+    protocol = UcpProtocol(HOST, expected_serial_number=SERIAL, verify_device_certificate=True)
+    protocol.pairing_token = TOKEN
+    protocol._session_token = "session"
+    session = _Session(_Response(200))
+    protocol._session = session
+    events = [event async for event in protocol._stream(
+        "/ucp.v1.PairingService/WatchPairing", {}, {}, 1,
+    )]
+    assert events == []
+    assert session.request is not None
+    kwargs = session.request[1]
+    assert kwargs["server_hostname"] == f"{SERIAL.lower()}.xtooldevice.com"
+    assert kwargs["ssl"].verify_mode == ssl.CERT_REQUIRED
+    assert kwargs["ssl"].check_hostname is True

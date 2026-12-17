@@ -153,6 +153,7 @@ def _pairing_error(err: Exception) -> str | None:
 async def validate_connection(
     host: str, pairing_token: str = "", pairing_timeout: float | None = None,
     expected_serial_number: str | None = None,
+    verify_device_certificate: bool = False,
 ) -> ConnectionInfo | str:
     """Identify a device by UDP probe, then validate via its protocol.
 
@@ -211,7 +212,10 @@ async def validate_connection(
         return VALIDATION_ERROR_UNKNOWN_MODEL
 
     protocol = (
-        chosen.protocol_class(host, expected_serial_number=expected_serial_number)
+        chosen.protocol_class(
+            host, expected_serial_number=expected_serial_number,
+            verify_device_certificate=verify_device_certificate,
+        )
         if chosen.protocol_version == "UCP" else chosen.protocol_class(host)
     )
     try:
@@ -264,6 +268,7 @@ async def validate_with_model(
     host: str, model_id: str, protocol_version: str,
     pairing_token: str = "", pairing_timeout: float | None = None,
     expected_serial_number: str | None = None,
+    verify_device_certificate: bool = False,
 ) -> ConnectionInfo | str:
     """Validate against an explicit model — bypasses UDP discovery.
 
@@ -281,7 +286,10 @@ async def validate_with_model(
         return VALIDATION_ERROR_UNKNOWN_MODEL
 
     protocol = (
-        chosen.protocol_class(host, expected_serial_number=expected_serial_number)
+        chosen.protocol_class(
+            host, expected_serial_number=expected_serial_number,
+            verify_device_certificate=verify_device_certificate,
+        )
         if chosen.protocol_version == "UCP" else chosen.protocol_class(host)
     )
     try:

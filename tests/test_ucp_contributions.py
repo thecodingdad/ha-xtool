@@ -48,10 +48,10 @@ async def test_ha_keeps_loaded_material_separate_from_raw_mat_diagnostics(hass):
                 'sensor.inkjet_type': 'pigment',
                 'sensor.tool_slot_a': 'inkjet',
                 'sensor.tool_slot_b': 'fine_cut_knife',
-                'sensor.inkjet_ink_c': '96',
-                'sensor.inkjet_ink_m': '92',
-                'sensor.inkjet_ink_y': '92',
-                'sensor.inkjet_ink_k': '93',
+                'sensor.inkjet_ink_c': '100',
+                'sensor.inkjet_ink_m': '100',
+                'sensor.inkjet_ink_y': '100',
+                'sensor.inkjet_ink_k': '99',
                 'sensor.ip_address': WLAN['ip_address'],
             }.items():
                 domain, key = short.split('.', 1)
@@ -117,7 +117,7 @@ async def test_slow_poll_projects_all_diagnostics_and_clears_failed_reads():
         assert state.c1_mat_present is True
         assert state.c1_material_on_mat is False
         assert state.c1_inkjet_type == 'pigment'
-        assert state.inkjet_ink_c == 96
+        assert state.inkjet_ink_c == 100
         assert state.ip_address == HOST
         del protocol.capabilities['/dev/sensor/mat_presence/main@1', 'GetStatus']
         protocol._poll_counter = 0
@@ -131,6 +131,7 @@ async def test_slow_poll_projects_all_diagnostics_and_clears_failed_reads():
 async def test_wlan_ip_is_fresh_validated_and_cleared_on_bad_updates(hass):
     protocol = FakeC1(HOST, expected_serial_number=SERIAL)
     protocol.pairing_token = TOKEN
+    protocol.capabilities['/sys/device/summary/main@1', 'Get']['network'].pop('ip')
     protocol.capabilities['/dev/net/wlan/main@1', 'GetStatus']['ip_address'] = '198.51.100.24'
     for capability, operation, key in (
         ('/dev/sensor/mat_presence/main@1', 'GetStatus', 'mat'),
@@ -177,6 +178,8 @@ async def test_wlan_ip_is_fresh_validated_and_cleared_on_bad_updates(hass):
 async def test_second_auth_refusal_in_any_getter_reaches_ha_coordinator(hass, target):
     protocol = FakeC1(HOST, expected_serial_number=SERIAL)
     protocol.pairing_token = TOKEN
+    if target == ('/dev/printing/head/slot_1@1', 'GetStatus'):
+        protocol.capabilities['/sys/device/summary/main@1', 'Get']['ink_status']['remaining'] = {}
     await protocol.connect()
     protocol.sent.clear()
     original_invoke = protocol.invoke
@@ -258,8 +261,8 @@ async def test_pair_http_auth_rejection_reaches_coordinator_without_adopting_bod
         await protocol.disconnect()
 
 
-@pytest.mark.parametrize('payload', [{}, {'material_loaded': 1}, {'material_loaded': 'false'}])
-def test_unknown_primary_material_state_does_not_keep_old_loaded_value(payload):
+@pytest.mark.parametrize('payload', [{'material_loaded': None}, {'material_loaded': 1}, {'material_loaded': 'false'}])
+def test_malformed_primary_material_state_does_not_keep_old_loaded_value(payload):
     protocol = UcpProtocol(HOST)
     protocol._latest['material_loaded'] = True
     protocol._apply_status(payload)

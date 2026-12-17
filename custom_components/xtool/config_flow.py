@@ -39,6 +39,7 @@ from .const import (
     CONF_POWER_SWITCH,
     CONF_SCAN_INTERVAL,
     CONF_STATS_POLL_INTERVAL,
+    CONF_VERIFY_DEVICE_CERTIFICATE,
     DEFAULT_DEVICE_NAME,
     DEFAULT_DONGLE_POLL_INTERVAL,
     DEFAULT_SCAN_INTERVAL,
@@ -110,6 +111,7 @@ class XtoolConfigFlow(ConfigFlow, domain=DOMAIN):
         self._pair_model_key: str | None = None
         self._pair_token = ""
         self._pair_serial: str | None = None
+        self._pair_verify_device_certificate = False
         self._pair_task: asyncio.Task[ConnectionInfo | str] | None = None
         self._pair_result: ConnectionInfo | None = None
         self._pair_error: str | None = None
@@ -253,7 +255,7 @@ class XtoolConfigFlow(ConfigFlow, domain=DOMAIN):
             return await self._async_create_from_host(host)
 
         # Run UDP discovery scan
-        self._discovered_devices = await discover_devices(timeout=3.0)
+        self._discovered_devices = await discover_devices(timeout=3.0, hass=self.hass)
 
         if not self._discovered_devices:
             # No devices found — go directly to manual entry
@@ -412,6 +414,8 @@ class XtoolConfigFlow(ConfigFlow, domain=DOMAIN):
         self._pair_host = entry_data[CONF_HOST]
         self._pair_model_key = entry_data.get("model_key")
         self._pair_serial = entry_data.get("serial_number") or None
+        entry = self._get_reauth_entry()
+        self._pair_verify_device_certificate = entry.options.get(CONF_VERIFY_DEVICE_CERTIFICATE, False)
         self._pair_token = ""
         return await self.async_step_pair_confirm()
 
@@ -424,6 +428,7 @@ class XtoolConfigFlow(ConfigFlow, domain=DOMAIN):
             self._pair_host = user_input[CONF_HOST].strip()
             self._pair_model_key = entry.data.get("model_key")
             self._pair_serial = entry.data.get("serial_number") or None
+            self._pair_verify_device_certificate = entry.options.get(CONF_VERIFY_DEVICE_CERTIFICATE, False)
             self._pair_token = (
                 "" if user_input.get("pair_again")
                 else entry.data.get(CONF_PAIRING_TOKEN, "")
@@ -496,10 +501,12 @@ class XtoolConfigFlow(ConfigFlow, domain=DOMAIN):
                 host, model_id, proto_ver,
                 pairing_token=self._pair_token, pairing_timeout=PAIRING_TIMEOUT,
                 expected_serial_number=self._pair_serial,
+                verify_device_certificate=self._pair_verify_device_certificate,
             )
         return await validate_connection(
             host, pairing_token=self._pair_token, pairing_timeout=PAIRING_TIMEOUT,
             expected_serial_number=self._pair_serial,
+            verify_device_certificate=self._pair_verify_device_certificate,
         )
 
     async def _async_unload_entry_to_pair(self) -> None:
@@ -584,10 +591,12 @@ class XtoolOptionsFlow(OptionsFlow):
         current_switch = current_options.get(CONF_POWER_SWITCH)
         device_name = self._config_entry.data.get("device_name", "")
 
-        from .protocols import detect_model
+        from .protocols import DEVICE_MODELS, detect_model
         from .protocols.s1 import S1Protocol
 
         model = detect_model(device_name)
+        persisted_model = DEVICE_MODELS.get(self._config_entry.data.get("model_key", ""))
+        is_ucp = bool(persisted_model and persisted_model.protocol_version == "UCP")
         is_s1 = model.protocol_class is S1Protocol
         has_firmware = bool(model.firmware_content_id)
 
@@ -660,6 +669,12 @@ class XtoolOptionsFlow(OptionsFlow):
                     mode=NumberSelectorMode.BOX,
                 )
             )
+
+        if is_ucp:
+            schema_dict[vol.Optional(
+                CONF_VERIFY_DEVICE_CERTIFICATE,
+                default=current_options.get(CONF_VERIFY_DEVICE_CERTIFICATE, False),
+            )] = bool
 
         # P2: the camera overlays' colours, in a section that opens
         if "overview" in (getattr(model, "camera_names", ()) or ()):

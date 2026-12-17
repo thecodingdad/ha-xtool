@@ -45,7 +45,6 @@ def _ink(color: str) -> XtoolSensorEntityDescription:
         icon="mdi:water",
         native_unit_of_measurement=PERCENTAGE,
         state_class=SensorStateClass.MEASUREMENT,
-        entity_category=EntityCategory.DIAGNOSTIC,
         value_fn=lambda state, _: getattr(state, f"inkjet_ink_{color}"),
     )
 

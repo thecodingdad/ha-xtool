@@ -471,6 +471,7 @@ def _dedupe(devices: list[DiscoveredDevice]) -> list[DiscoveredDevice]:
 
 async def discover_devices(
     timeout: float = DISCOVERY_TIMEOUT,
+    hass=None,
 ) -> list[DiscoveredDevice]:
     """Collect legacy laser replies and UCP mDNS advertisements in parallel."""
     from .ucp_discovery import discover_ucp_devices
@@ -479,7 +480,11 @@ async def discover_devices(
         _probe_v1("255.255.255.255", timeout, broadcast=True),
         _probe_v1(V1_MULTICAST_GROUP, timeout, broadcast=False, multicast=True),
         _probe_v2("255.255.255.255", timeout, broadcast=True),
-        discover_ucp_devices(timeout=timeout),
+        (
+            discover_ucp_devices(timeout=timeout, hass=hass)
+            if hass is not None
+            else asyncio.sleep(0, result=[])
+        ),
     )
     return _dedupe(v1_bcast + v1_mcast + v2 + ucp)
 

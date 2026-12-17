@@ -101,7 +101,126 @@ async def test_authentication_failures_propagate(exc):
         await read_c1_diagnostics(FakeProtocol(failures={"mat": exc}))
 
 
-def test_ucp_diagnostic_entities_are_current_and_translation_complete(hass, config_entry):
+@pytest.mark.asyncio
+@pytest.mark.parametrize("ink_type", [0, 1, "0", "1"])
+async def test_complete_current_summary_skips_head_and_uses_per_color_levels(ink_type):
+    protocol = FakeProtocol()
+    summary = {"ink_status": {"inkjet_type": ink_type, "remaining": {
+        color: {"pct": pct} for color, pct in zip("cmyk", (0, 100, 42.6, 75.4))
+    }}}
+    values = await read_c1_diagnostics(protocol, summary)
+    assert [operation for _, operation, _ in protocol.calls] == ["GetStatus", "GetInkjetType"]
+    assert [values[f"inkjet_ink_{color}"] for color in "cmyk"] == [0, 100, 42.6, 75.4]
+
+
+@pytest.mark.asyncio
+async def test_studio_normalized_ink_vectors_use_black_magenta_cyan_yellow_order():
+    protocol = FakeProtocol(responses={"mat": CAPTURE["mat"], "head": {
+        "installed": True, "has_cartridge_signal": True,
+        "remaining_pct": [11, 22, 33, 44],
+    }, "type": CAPTURE["type"]})
+    summary = {"ink_status": {"inkjet_type": "1", "remaining_pct": [1, 2, 3, 4]}}
+    values = await read_c1_diagnostics(protocol, summary)
+    assert values["inkjet_ink_k"] == 1
+    assert values["inkjet_ink_m"] == 2
+    assert values["inkjet_ink_c"] == 3
+    assert values["inkjet_ink_y"] == 4
+    assert not any(operation == "GetStatus" and capability == HEAD_CAP
+                   for capability, operation, _ in protocol.calls)
+
+
+@pytest.mark.asyncio
+async def test_summary_partial_levels_fall_back_to_head_without_losing_summary_values():
+    protocol = FakeProtocol(responses={"mat": CAPTURE["mat"], "head": {
+        "installed": True, "has_cartridge_signal": True,
+        "estimate_remaining_c_pct": 33.2, "estimate_remaining_m_pct": 44.4,
+        "estimate_remaining_y_pct": 55.5, "estimate_remaining_k_pct": 66.6,
+    }, "type": CAPTURE["type"]})
+    summary = {"ink_status": {"inkjet_type": 1, "remaining": {
+        "c": {"pct": 0}, "m": {"pct": 100}, "y": {"pct": 50},
+    }}}
+    values = await read_c1_diagnostics(protocol, summary)
+    assert values["inkjet_ink_c"] == 0
+    assert values["inkjet_ink_m"] == 100
+    assert values["inkjet_ink_y"] == 50
+    assert values["inkjet_ink_k"] == 66.6
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("source", ["head", "summary"])
+@pytest.mark.parametrize("sign", [1, -1])
+async def test_oversized_integer_percentages_are_dropped_without_breaking_poll(caplog, source, sign):
+    oversized = sign * 10**400
+    protocol = FakeProtocol(responses={"mat": CAPTURE["mat"], "head": {
+        "installed": True, "has_cartridge_signal": True,
+        "estimate_remaining_c_pct": oversized if source == "head" else 25,
+        "estimate_remaining_m_pct": 100, "estimate_remaining_y_pct": 50,
+        "estimate_remaining_k_pct": 0,
+    }, "type": CAPTURE["type"]})
+    summary = {"ink_status": {"inkjet_type": 1, "remaining": {
+        color: {"pct": oversized if source == "summary" and color == "c"
+                else None if source == "head" and color == "c" else pct}
+        for color, pct in zip("cmyk", (20, 30, 40, 50))
+    }}}
+
+    values = await read_c1_diagnostics(protocol, summary)
+
+    assert values["c1_mat_present"] is True
+    assert values["c1_inkjet_type"] == "pigment"
+    assert values["inkjet_ink_c"] == (25 if source == "summary" else None)
+    assert [values[f"inkjet_ink_{color}"] for color in "myk"] == [30, 40, 50]
+    output = " ".join(record.getMessage() for record in caplog.records)
+    assert str(oversized) not in output
+
+
+@pytest.mark.asyncio
+async def test_invalid_summary_type_falls_back_and_type_read_does_not_gate_levels():
+    protocol = FakeProtocol()
+    summary = {"ink_status": {"inkjet_type": True, "remaining": {
+        color: {"pct": 20} for color in "cmyk"
+    }}}
+    values = await read_c1_diagnostics(protocol, summary)
+    assert any(operation == "GetStatus" and capability == HEAD_CAP for capability, operation, _ in protocol.calls)
+    assert values["inkjet_ink_c"] == 95.76088498
+    assert values["c1_inkjet_type"] == "pigment"
+
+
+@pytest.mark.asyncio
+async def test_invalid_input_logs_metadata_only(caplog):
+    marker = "PRIVATE-INK-LOT-MARKER"
+    protocol = FakeProtocol(responses={"mat": {"sensor_ok": True, "left": marker,
+        "right": True, "back": False}, "head": {}, "type": {"type_name": marker * 300}})
+    await read_c1_diagnostics(protocol)
+    output = " ".join(record.getMessage() for record in caplog.records)
+    assert marker not in output
+    assert "mat.left" in output or "type_name" in output
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("left,right,back", [(True, True, False), (True, False, True), (False, True, False)])
+async def test_feed_flags_use_left_and_right_and_back_independently(left, right, back):
+    protocol = FakeProtocol(responses={"mat": {"sensor_ok": True, "left": left,
+        "right": right, "back": back}, "head": CAPTURE["head"], "type": CAPTURE["type"]})
+    values = await read_c1_diagnostics(protocol)
+    assert values["c1_mat_present"] is (left and right)
+    assert values["c1_material_on_mat"] is back
+
+
+@pytest.mark.asyncio
+async def test_other_ink_type_prefers_head_but_keeps_summary_as_fallback():
+    protocol = FakeProtocol(responses={"mat": CAPTURE["mat"], "head": {
+        "installed": True, "has_cartridge_signal": True, "estimate_remaining_c_pct": 12,
+    }, "type": CAPTURE["type"]})
+    summary = {"ink_status": {"inkjet_type": 2, "remaining": {
+        color: {"pct": 80} for color in "cmyk"
+    }}}
+    values = await read_c1_diagnostics(protocol, summary)
+    assert values["inkjet_ink_c"] == 12
+    assert values["inkjet_ink_m"] == 80
+
+
+@pytest.mark.asyncio
+async def test_ucp_diagnostic_entities_are_current_and_translation_complete(hass, config_entry):
     from homeassistant.const import EntityCategory
 
     from custom_components.xtool.protocols import DEVICE_MODELS
@@ -125,14 +244,19 @@ def test_ucp_diagnostic_entities_are_current_and_translation_complete(hass, conf
         assert entity.is_on is None
 
     sensors = {entity.entity_description.key: entity for entity in build_ucp_sensors(coordinator)}
-    for key in ("ip_address", "inkjet_type", "inkjet_ink_c", "inkjet_ink_m", "inkjet_ink_y", "inkjet_ink_k"):
+    for key in ("ip_address", "inkjet_type"):
         sensors[key]._restored_native_value = "stale"
         assert sensors[key].native_value is None
     assert sensors["ip_address"].entity_category is EntityCategory.DIAGNOSTIC
     assert sensors["inkjet_type"].entity_category is EntityCategory.DIAGNOSTIC
+    for color in "cmyk":
+        key = f"inkjet_ink_{color}"
+        sensors[key]._restored_native_value = "stale"
+        assert sensors[key].native_value is None
+        assert sensors[key].entity_category is None
     assert {description.key for description in SENSOR_DESCRIPTIONS} >= {"ip_address", "inkjet_type"}
 
-    expected_names = {"en": "Scanning", "de": "Scanvorgang"}
+    expected_names = {"en": "Material on mat", "de": "Material auf Matte"}
     for language, expected_name in expected_names.items():
         translation = json.loads((Path(__file__).parents[1] / "custom_components/xtool/translations" / f"{language}.json").read_text())
         assert "mat_present" in translation["entity"]["binary_sensor"]

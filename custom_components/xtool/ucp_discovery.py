@@ -4,8 +4,6 @@ from __future__ import annotations
 
 import asyncio
 
-import aiohttp
-
 from .discovery import DiscoveredDevice
 
 UCP_PORT = 23333
@@ -45,34 +43,20 @@ def parse_ucp_identity(payload: dict, host: str) -> DiscoveredDevice | None:
 
 
 async def identify_ucp_host(host: str, timeout: float = 3.0) -> DiscoveredDevice | None:
-    """Use Studio's pre-pairing allowlisted ListDevices call, without credentials."""
-    try:
-        async with aiohttp.ClientSession(
-            timeout=aiohttp.ClientTimeout(total=timeout),
-        ) as session:
-            async with session.post(
-                f"https://{host}:{UCP_PORT}{UCP_LIST_DEVICES}",
-                json={"limit": 10, "offset": 0},
-                headers={"Connect-Protocol-Version": "1"},
-                # The certificate names the serial, which is not known yet.
-                # Scope this exception to anonymous discovery; keep TLS.
-                ssl=False,
-                allow_redirects=False,
-            ) as response:
-                if response.status != 200:
-                    return None
-                payload = await response.json()
-        if isinstance(payload, dict):
-            return parse_ucp_identity(payload, host)
-    except (aiohttp.ClientError, asyncio.TimeoutError, ValueError):
-        pass
-    return None
+    """Use the same anonymous UCP identity probe as manual-IP discovery."""
+    from .discovery import _probe_ucp
+
+    return await _probe_ucp(host, timeout)
 
 
-async def discover_ucp_devices(timeout: float = 5.0) -> list[DiscoveredDevice]:
-    """Browse Studio's _ucp._tcp service and confirm each unique IP anonymously."""
-    from zeroconf import IPVersion, ServiceStateChange
-    from zeroconf.asyncio import AsyncServiceBrowser, AsyncServiceInfo, AsyncZeroconf
+async def discover_ucp_devices(
+    timeout: float = 5.0,
+    hass=None,
+) -> list[DiscoveredDevice]:
+    """Browse Studio's _ucp._tcp service and confirm each unique IPv4 host."""
+    from homeassistant.components.zeroconf import async_get_async_instance
+    from zeroconf import ServiceStateChange
+    from zeroconf.asyncio import AsyncServiceBrowser, AsyncServiceInfo
 
     service_type = "_ucp._tcp.local."
     names: set[str] = set()
@@ -83,10 +67,9 @@ async def discover_ucp_devices(timeout: float = 5.0) -> list[DiscoveredDevice]:
         else:
             names.add(name)
 
-    zeroconf = None
     browser = None
     try:
-        zeroconf = AsyncZeroconf(ip_version=IPVersion.V4Only)
+        zeroconf = await async_get_async_instance(hass)
         browser = AsyncServiceBrowser(
             zeroconf.zeroconf, service_type, handlers=[changed],
         )
@@ -94,17 +77,30 @@ async def discover_ucp_devices(timeout: float = 5.0) -> list[DiscoveredDevice]:
         hosts: set[str] = set()
         for name in sorted(names):
             info = AsyncServiceInfo(service_type, name)
-            if await info.async_request(zeroconf.zeroconf, int(timeout * 1000)):
-                if info.port == UCP_PORT:
-                    hosts.update(info.parsed_addresses())
+            try:
+                resolved = await info.async_request(zeroconf.zeroconf, int(timeout * 1000))
+            except Exception:  # noqa: BLE001 - one bad advertisement must not hide others
+                continue
+            if resolved and info.port == UCP_PORT:
+                hosts.update(address for address in info.parsed_addresses() if _is_ipv4(address))
         found = await asyncio.gather(
             *(identify_ucp_host(host, timeout=timeout) for host in sorted(hosts)),
+            return_exceptions=True,
         )
-        return [device for device in found if device is not None]
+        return [device for device in found if isinstance(device, DiscoveredDevice)]
     except OSError:
         return []
     finally:
         if browser is not None:
             await browser.async_cancel()
-        if zeroconf is not None:
-            await zeroconf.async_close()
+        # Home Assistant owns the shared AsyncZeroconf instance.
+
+
+def _is_ipv4(address: str) -> bool:
+    """The UCP URL builder currently supports IPv4 literals only."""
+    import ipaddress
+
+    try:
+        return ipaddress.ip_address(address).version == 4
+    except ValueError:
+        return False

@@ -97,10 +97,10 @@ EXPECTED_ENTITIES = {
 EXPECTED_STATES = {
     "sensor.status": "sleeping",
     "sensor.task_progress": "100.0",
-    "sensor.inkjet_ink_c": "96",
-    "sensor.inkjet_ink_m": "92",
-    "sensor.inkjet_ink_y": "92",
-    "sensor.inkjet_ink_k": "93",
+    "sensor.inkjet_ink_c": "100",
+    "sensor.inkjet_ink_m": "100",
+    "sensor.inkjet_ink_y": "100",
+    "sensor.inkjet_ink_k": "99",
     "sensor.inkjet_type": "pigment",
     "sensor.ip_address": WLAN["ip_address"],
     "sensor.tool_slot_a": "inkjet",
@@ -266,17 +266,19 @@ async def test_a_forgotten_client_needs_the_button_again() -> None:
 
 async def test_the_poll_reads_every_value() -> None:
     protocol = await _connected()
-    state = XtoolDeviceState()
-    await protocol.poll_state(state)
-    assert (state.status, state.task_progress) == (XtoolStatus.SLEEPING, 100.0)
-    assert (state.cover_open, state.material_loaded) == (False, False)
-    assert (state.inkjet_ink_c, state.inkjet_ink_m, state.inkjet_ink_y, state.inkjet_ink_k) == (96, 92, 92, 93)
-    assert (state.tool_slot_a, state.tool_slot_b) == ("inkjet", "fine_cut_knife")
-    assert (state.session_count, state.working_seconds, state.standby_seconds, state.last_job_time_seconds) == (
-        5, 279, 192405, 34,
-    )
-    assert state.wifi_signal == -61
-    await protocol.disconnect()
+    try:
+        state = XtoolDeviceState()
+        await protocol.poll_state(state)
+        assert (state.status, state.task_progress) == (XtoolStatus.SLEEPING, 100.0)
+        assert (state.cover_open, state.material_loaded) == (False, False)
+        assert (state.inkjet_ink_c, state.inkjet_ink_m, state.inkjet_ink_y, state.inkjet_ink_k) == (100, 100, 100, 99)
+        assert (state.tool_slot_a, state.tool_slot_b) == ("inkjet", "fine_cut_knife")
+        assert (state.session_count, state.working_seconds, state.standby_seconds, state.last_job_time_seconds) == (
+            5, 279, 192405, 34,
+        )
+        assert state.wifi_signal == -61
+    finally:
+        await protocol.disconnect()
 
 
 async def test_the_slow_reads_run_every_sixth_poll() -> None:

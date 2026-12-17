@@ -15,7 +15,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
-from custom_components.xtool.const import DOMAIN
+from custom_components.xtool.const import CONF_VERIFY_DEVICE_CERTIFICATE, DOMAIN
 from custom_components.xtool.discovery import DiscoveredDevice
 from custom_components.xtool.protocols import DEVICE_MODELS
 
@@ -125,3 +125,28 @@ async def test_changed_options_reload_the_entry(hass: HomeAssistant, laser) -> N
     assert entry.state is ConfigEntryState.LOADED
     assert entry.runtime_data is not first
     assert entry.runtime_data.update_interval.total_seconds() == 10
+
+
+async def test_certificate_option_uses_persisted_model_key_not_device_name(hass: HomeAssistant) -> None:
+    entry = MockConfigEntry(
+        domain=DOMAIN, unique_id="c1", title="Renamed machine",
+        data={"host": HOST, "device_name": "Renamed machine", "model_key": "C1_UCP"},
+    )
+    entry.add_to_hass(hass)
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    schema = result["data_schema"].schema
+    certificate_key = next(key for key in schema if getattr(key, "schema", None) == CONF_VERIFY_DEVICE_CERTIFICATE)
+    assert certificate_key.default() is False
+
+
+async def test_certificate_option_is_hidden_for_non_ucp_model(hass: HomeAssistant) -> None:
+    entry = MockConfigEntry(
+        domain=DOMAIN, unique_id="s1", title="Renamed machine",
+        data={"host": HOST, "device_name": "xTool C1", "model_key": "S1_V1"},
+    )
+    entry.add_to_hass(hass)
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    assert all(
+        getattr(key, "schema", None) != CONF_VERIFY_DEVICE_CERTIFICATE
+        for key in result["data_schema"].schema
+    )

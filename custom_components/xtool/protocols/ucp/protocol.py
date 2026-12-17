@@ -2,7 +2,7 @@
 
 Studio's ``UcpDeviceConnection`` (shell) and the C1 extension
 (``xcs-ext-dq003``): Connect-RPC with JSON over HTTPS on port 23333
-(device-identity-verified TLS), ``POST /ucp.v1.<Service>/<Method>``.
+(optional device-identity verification), ``POST /ucp.v1.<Service>/<Method>``.
 
 - ``DeviceService/ListDevices`` answers without a token: the device id,
   name, code and serial number.
@@ -193,16 +193,36 @@ def _envelope(message: dict[str, Any]) -> bytes:
     return struct.pack(">BI", 0, len(data)) + data
 
 
+def _current_ip(value: Any, field: str) -> str | None:
+    """Validate an address without logging the device's network details."""
+    if value is None:
+        return None
+    if not isinstance(value, str) or len(value) > 255:
+        _LOGGER.debug("Dropping %s: wrong_type_or_length (%s)", field, type(value).__name__)
+        return None
+    try:
+        ipaddress.ip_address(value)
+    except ValueError:
+        _LOGGER.debug("Dropping %s: invalid_address", field)
+        return None
+    return value
+
+
 class UcpProtocol(XtoolProtocol):
     """Connect-RPC client for one UCP device."""
 
     PAIRING = True
 
-    def __init__(self, host: str, port: int = UCP_PORT, expected_serial_number: str | None = None) -> None:
+    def __init__(
+        self, host: str, port: int = UCP_PORT,
+        expected_serial_number: str | None = None,
+        verify_device_certificate: bool = False,
+    ) -> None:
         super().__init__(host)
-        if expected_serial_number is not None and not _SERIAL_RE.fullmatch(expected_serial_number):
+        if verify_device_certificate and expected_serial_number is not None and not _SERIAL_RE.fullmatch(expected_serial_number):
             raise ValueError("UCP serial is not safe for a TLS hostname")
         self.expected_serial_number = expected_serial_number
+        self.verify_device_certificate = verify_device_certificate
         self._base = f"https://{host}:{port}"
         self._session: aiohttp.ClientSession | None = None
         self._ssl = _ssl_context()
@@ -268,9 +288,13 @@ class UcpProtocol(XtoolProtocol):
         if not auth and path != UCP_LIST_DEVICES and not self.expected_serial_number:
             raise PairingRequired("UCP credential request lacks trusted identity")
         anonymous_discovery = path == UCP_LIST_DEVICES and not self.expected_serial_number
-        request_ssl = get_default_no_verify_context() if anonymous_discovery else self._ssl
+        request_ssl = (
+            get_default_no_verify_context()
+            if anonymous_discovery or not self.verify_device_certificate
+            else self._ssl
+        )
         kwargs: dict[str, Any] = {}
-        if self.expected_serial_number:
+        if self.verify_device_certificate and self.expected_serial_number:
             kwargs["server_hostname"] = f"{self.expected_serial_number.lower()}.xtooldevice.com"
         async with self._ensure_session().post(
             self._base + path, json=body, headers=self._headers(auth), ssl=request_ssl,
@@ -292,14 +316,17 @@ class UcpProtocol(XtoolProtocol):
         """A server stream: the JSON message of each envelope."""
         if not self.expected_serial_number:
             raise PairingRequired("UCP identity is not bound")
+        if self.verify_device_certificate and not _SERIAL_RE.fullmatch(self.expected_serial_number):
+            raise PairingRequired("UCP serial is not safe for a TLS hostname")
         if path != UCP_WATCH_PAIRING and (not self.pairing_token or not self._session_token):
             raise PairingRequired("UCP stream lacks trusted credentials")
         headers = {**headers, "Content-Type": "application/connect+json"}
         async with self._ensure_session().post(
-            self._base + path, data=_envelope(body), headers=headers, ssl=self._ssl,
+            self._base + path, data=_envelope(body), headers=headers,
+            ssl=self._ssl if self.verify_device_certificate else get_default_no_verify_context(),
             timeout=aiohttp.ClientTimeout(total=timeout, sock_read=None),
             allow_redirects=False,
-            server_hostname=f"{self.expected_serial_number.lower()}.xtooldevice.com",
+            **({"server_hostname": f"{self.expected_serial_number.lower()}.xtooldevice.com"} if self.verify_device_certificate else {}),
         ) as response:
             if response.status != 200:
                 raise UcpError(path, str(response.status), self._redact_credentials(await response.text()))
@@ -375,15 +402,24 @@ class UcpProtocol(XtoolProtocol):
         for device in devices:
             if not isinstance(device, dict):
                 continue
-            info = ((device.get("capability") or {}).get("device") or {})
+            capability = device.get("capability")
+            info = capability.get("device") if isinstance(capability, dict) else None
+            if not isinstance(info, dict):
+                _LOGGER.debug("UCP %s: skipped ListDevices row with malformed capability/device", self.host)
+                continue
             serial = info.get("sn")
-            if info.get("deviceCode") == "DQ003" and isinstance(serial, str) and _SERIAL_RE.fullmatch(serial):
+            device_id = device.get("id")
+            if (info.get("deviceCode") == "DQ003" and isinstance(serial, str) and serial
+                    and isinstance(device_id, str) and device_id
+                    and (not self.verify_device_certificate or _SERIAL_RE.fullmatch(serial))):
                 candidates.append((device, info))
+            else:
+                _LOGGER.debug("UCP %s: skipped ListDevices row with invalid C1 identity", self.host)
         if self.expected_serial_number:
             matches = [(device, info) for device, info in candidates if info["sn"] == self.expected_serial_number]
         else:
             matches = candidates
-        if len(matches) != 1:
+        if not matches:
             raise ConnectionError(f"UCP {self.host}: no unique trusted C1 identity")
         device, self._identity = matches[0]
         if self.expected_serial_number is None:
@@ -522,27 +558,25 @@ class UcpProtocol(XtoolProtocol):
         self.apply_latest_to_state(state)
 
     async def _poll_slow(self) -> None:
-        self._apply_summary(await self.invoke(CAP_SUMMARY, "Get"))
+        summary = await self.invoke(CAP_SUMMARY, "Get")
+        self._apply_summary(summary)
         with contextlib.suppress(UcpError):
             self._apply_toolheads(await self._invoke_optional(CAP_TOOLHEAD, "GetStatus"))
-        self._latest["ip_address"] = None
+        network = summary.get("network")
+        self._latest["ip_address"] = _current_ip(
+            network.get("ip") if isinstance(network, dict) else None, "summary.network.ip",
+        )
         with contextlib.suppress(UcpError):
             wlan = await self._invoke_optional(CAP_WLAN, "GetStatus")
             if isinstance(wlan.get("signal"), int):
                 self._latest["wifi_signal"] = wlan["signal"]
-            address = wlan.get("ip_address")
-            if isinstance(address, str):
-                try:
-                    ipaddress.ip_address(address)
-                except ValueError:
-                    pass
-                else:
-                    self._latest["ip_address"] = address
+            if self._latest["ip_address"] is None:
+                self._latest["ip_address"] = _current_ip(wlan.get("ip_address"), "wlan.ip_address")
         with contextlib.suppress(UcpError):
             self._apply_preferences(await self._invoke_optional(CAP_PREFERENCES, "Get"))
         from .telemetry import read_c1_diagnostics
 
-        diagnostics = await read_c1_diagnostics(self)
+        diagnostics = await read_c1_diagnostics(self, summary=summary)
         self._latest.update({
             key: round(value) if key.startswith("inkjet_ink_") and isinstance(value, (int, float)) else value
             for key, value in diagnostics.items()
@@ -565,8 +599,11 @@ class UcpProtocol(XtoolProtocol):
             # Studio shows the error of the ``error`` mode by its code
             code = status.get("error_code")
             self._latest["error_code"] = str(code) if code and self._latest["alarm_present"] else "none"
-        material_loaded = status.get("material_loaded")
-        self._latest["material_loaded"] = material_loaded if type(material_loaded) is bool else None
+        if "material_loaded" in status:
+            material_loaded = status["material_loaded"]
+            self._latest["material_loaded"] = material_loaded if type(material_loaded) is bool else None
+            if type(material_loaded) is not bool:
+                _LOGGER.debug("Dropping material_loaded: wrong_type (%s)", type(material_loaded).__name__)
         progress = status.get("progress")
         if isinstance(progress, (int, float)):
             # 0-1 while a job runs; the last job's stays at 1 afterwards
@@ -659,11 +696,7 @@ class UcpProtocol(XtoolProtocol):
         firmware = (summary.get("firmware") or {}).get("package_version")
         if firmware:
             self._latest["firmware"] = str(firmware)
-        remaining = (summary.get("ink_status") or {}).get("remaining") or {}
-        for color in ("c", "m", "y", "k"):
-            percent = (remaining.get(color) or {}).get("pct")
-            if isinstance(percent, (int, float)):
-                self._latest[f"inkjet_ink_{color}"] = round(percent)
+        # Current ink readings are validated and merged by the diagnostic reader.
         statistics = summary.get("working_statistics") or {}
         for key, field in (
             ("job_count", "session_count"),
@@ -691,6 +724,11 @@ class UcpProtocol(XtoolProtocol):
                     label = slot.get("type_name")
                     if isinstance(label, str) and label.strip() and len(label) <= 255:
                         self._latest[field] = label
+                    else:
+                        reason = "wrong_type" if not isinstance(label, str) else "too_long" if len(label) > 255 else "blank"
+                        _LOGGER.debug("Dropping %s.type_name: %s (%s)", field, reason, type(label).__name__)
+                else:
+                    _LOGGER.debug("Dropping %s.installed: wrong_type (%s)", field, type(slot.get("installed")).__name__)
 
     _STATE_FIELDS = (
         "status", "cover_open", "material_loaded", "task_progress", "wifi_signal",
