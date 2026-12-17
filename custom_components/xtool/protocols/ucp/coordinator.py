@@ -10,6 +10,7 @@ from homeassistant.exceptions import ConfigEntryAuthFailed
 
 from ...coordinator import XtoolCoordinator
 from ..base import PairingFailed, PairingRequired, XtoolDeviceState
+from .protocol import UcpUnauthorized
 
 if TYPE_CHECKING:
     from homeassistant.components.binary_sensor import BinarySensorEntity
@@ -67,7 +68,7 @@ class UcpCoordinator(XtoolCoordinator):
             state.serial_number = self.serial_number
             state.firmware_version = self.firmware_version
             self._drain_events()
-        except (PairingRequired, PairingFailed) as err:
+        except (PairingRequired, PairingFailed, UcpUnauthorized) as err:
             await self.protocol.disconnect()
             # The device forgot this client: pair again with the button
             raise ConfigEntryAuthFailed(f"{self.device_name} needs to be paired again: {err}") from err

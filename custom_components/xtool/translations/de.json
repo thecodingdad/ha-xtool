@@ -75,7 +75,8 @@
           "scan_interval": "Abfrageintervall",
           "firmware_check_interval": "Intervall der Firmware-Update-Prüfung",
           "stats_poll_interval": "Abfrageintervall Lebensdauer-Statistik",
-          "dongle_poll_interval": "Abfrageintervall Bluetooth-Dongle"
+          "dongle_poll_interval": "Abfrageintervall Bluetooth-Dongle",
+          "verify_device_certificate": "Gerätezertifikat überprüfen"
         },
         "data_description": {
           "power_switch_entity_id": "Wähle einen Schalter, der die Stromversorgung des Lasers steuert (z.B. eine Funksteckdose). Leer lassen, wenn nicht vorhanden.",
@@ -83,7 +84,8 @@
           "scan_interval": "Wie oft die Integration den Gerätestatus abfragt. Kürzere Werte reagieren schneller, erzeugen aber mehr Netzwerk-Traffic.",
           "firmware_check_interval": "Wie oft die Integration die xTool Cloud nach neuen Firmware-Versionen prüft.",
           "stats_poll_interval": "Wie oft Lebensdauer-Statistiken (M2008) aktualisiert werden. Langsam veränderliche Werte, Standard 5 Minuten.",
-          "dongle_poll_interval": "Wie oft die verbundenen Bluetooth-Zubehörteile (M9098) abgefragt werden."
+          "dongle_poll_interval": "Wie oft verbundene Bluetooth-Zubehörteile (M9098) abgefragt werden.",
+          "verify_device_certificate": "Prüft das Gerätezertifikat anhand vertrauenswürdiger Zertifizierungsstellen und des hostnamensbasierten Seriennummernamens. Ohne Prüfung bleibt HTTPS verschlüsselt, das Gerät wird jedoch nicht authentifiziert."
         },
         "sections": {
           "overlay_colors": {
@@ -663,6 +665,12 @@
       "inkjet_ink_k": {
         "name": "Tintenstand Schwarz"
       },
+      "inkjet_type": {
+        "name": "Tintenpatronentyp"
+      },
+      "ip_address": {
+        "name": "IP-Adresse"
+      },
       "inkjet_sn": {
         "name": "Seriennummer Druckkopf"
       },
@@ -898,6 +906,12 @@
     "binary_sensor": {
       "material_loaded": {
         "name": "Material eingelegt"
+      },
+      "mat_present": {
+        "name": "Matte vorhanden"
+      },
+      "material_on_mat": {
+        "name": "Material auf Matte"
       },
       "cover_open": {
         "name": "Deckel"

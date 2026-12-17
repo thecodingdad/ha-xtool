@@ -75,7 +75,8 @@
           "scan_interval": "Polling interval",
           "firmware_check_interval": "Firmware-update check interval",
           "stats_poll_interval": "Lifetime-stats polling interval",
-          "dongle_poll_interval": "Bluetooth-dongle polling interval"
+          "dongle_poll_interval": "Bluetooth-dongle polling interval",
+          "verify_device_certificate": "Verify device certificate"
         },
         "data_description": {
           "power_switch_entity_id": "Select a switch that controls the laser's power supply (e.g. a smart plug). Leave empty if not applicable.",
@@ -83,7 +84,8 @@
           "scan_interval": "How often the integration polls the device for state updates. Lower values are more responsive but generate more network traffic.",
           "firmware_check_interval": "How often the integration queries the xTool cloud for firmware updates.",
           "stats_poll_interval": "How often lifetime statistics are refreshed (M2008). Slow-changing values, default is 5 minutes.",
-          "dongle_poll_interval": "How often connected Bluetooth accessories are queried (M9098)."
+          "dongle_poll_interval": "How often connected Bluetooth accessories are queried (M9098).",
+          "verify_device_certificate": "Validate the device certificate against the trusted certificate authorities and the serial-based hostname. Disabled mode still encrypts HTTPS but does not authenticate the device."
         },
         "sections": {
           "overlay_colors": {
@@ -731,6 +733,12 @@
       "inkjet_ink_k": {
         "name": "Ink level black"
       },
+      "inkjet_type": {
+        "name": "Ink cartridge type"
+      },
+      "ip_address": {
+        "name": "IP address"
+      },
       "inkjet_sn": {
         "name": "Inkjet head serial"
       },
@@ -898,6 +906,12 @@
     "binary_sensor": {
       "material_loaded": {
         "name": "Material loaded"
+      },
+      "mat_present": {
+        "name": "Mat present"
+      },
+      "material_on_mat": {
+        "name": "Material on mat"
       },
       "cover_open": {
         "name": "Cover"

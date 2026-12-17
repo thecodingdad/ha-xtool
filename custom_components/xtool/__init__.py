@@ -18,6 +18,7 @@ from .const import (
     CONF_DONGLE_POLL_INTERVAL,
     CONF_ENABLE_UPDATES,
     CONF_PAIRING_TOKEN,
+    CONF_VERIFY_DEVICE_CERTIFICATE,
     CONF_FIRMWARE_CHECK_INTERVAL,
     CONF_POWER_SWITCH,
     CONF_SCAN_INTERVAL,
@@ -199,7 +200,13 @@ async def async_setup_entry(hass: HomeAssistant, entry: XtoolConfigEntry) -> boo
     # Each model entry already names its concrete protocol_class, so no
     # V1/V2 switching is needed at runtime — the right entry was picked
     # at config-flow validation time.
-    protocol = model.protocol_class(host)
+    protocol = (
+        model.protocol_class(
+            host, expected_serial_number=serial_number or None,
+            verify_device_certificate=entry.options.get(CONF_VERIFY_DEVICE_CERTIFICATE, False),
+        )
+        if model.protocol_version == "UCP" else model.protocol_class(host)
+    )
     if protocol.PAIRING:
         protocol.pairing_token = entry.data.get(CONF_PAIRING_TOKEN, "")
 
