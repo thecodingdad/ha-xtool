@@ -119,6 +119,9 @@ class AccessoryState:
     # ``/v1/platform/accessories``): the definition's
     # ``platform_entities``, else its entities without controls.
     via_platform: bool = False
+    # Read from the laser's list alone (M2): nothing is passed to it, so
+    # it has no controls and no firmware update.
+    listed_only: bool = False
 
 
 @dataclass

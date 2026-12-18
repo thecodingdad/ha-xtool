@@ -870,7 +870,7 @@ def build_accessory_entities(
     out: list[Any] = []
     fields = accessory.fields
     specs = definition.entities
-    listed_only = coordinator.model.has_listed_accessories
+    listed_only = accessory.listed_only
     if accessory.via_platform:
         # Only the controls confirmed on the platform 2.0 path; none
         # where nothing is passed to the accessory

@@ -345,6 +345,7 @@ class WSV2Coordinator(XtoolCoordinator):
             found[f"{definition.type_id}:{sn}"] = AccessoryState(
                 type_id=definition.type_id, sn=sn, fields=fields,
                 last_seen=now, via_platform=True,
+                listed_only=self.model.has_listed_accessories,
             )
         state.connected_accessories = found
 
