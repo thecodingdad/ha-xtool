@@ -276,6 +276,8 @@ class XtoolDeviceModel:
     has_purifier_timeout: bool = False
     has_water_cooling: bool = False  # REST: F1 Ultra fiber-laser water loop
     has_z_temp: bool = False  # REST: M1 Ultra Z-axis NTC temperature
+    # M2: the riser with its door and baseplate (``/v1/project/peripheral/pallet``)
+    has_riser: bool = False
     # M2: the head's and the enclosure's temperature
     # (``/v1/project/laser-head/get-temp``, ``/v1/project/ntc/temperature``)
     has_head_temperature: bool = False
@@ -491,6 +493,9 @@ class XtoolDeviceState:
     md_mode_enabled: bool | None = None  # config kv mdMode (Studio: "Access control")
     # Push peripheral states
     drawer_open: bool | None = None  # /peripheral/drawer
+    riser_connected: bool | None = None  # M2
+    riser_door_open: bool | None = None  # M2; None without a riser
+    riser_baseplate: bool | None = None  # M2: in place; None without a riser
     cooling_fan_running: bool | None = None  # /peripheral/cooling_fan
     smoking_fan_running: bool | None = None  # /peripheral/smoking_fan (REST)
     smoking_fan_installed: bool | None = None  # V2 smoking_fan install state

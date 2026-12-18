@@ -148,6 +148,7 @@ Only the entities the model and its connected accessories support are created.
 | Feeder / Feeder front sensor / Feeder rear sensor | **X1.** The conveyor feeder is fitted; material is at its front or rear sensor |
 | Diode laser module / Inkjet module | **X1.** The module is fitted (diagnostic) |
 | Inkjet head capped / Toner installed / Inkjet head calibrated | **M2** |
+| Riser base / Riser door / Riser baseplate | **M2.** The riser fitted (diagnostic), its door open, and its baseplate in place; door and baseplate are unknown without a riser |
 
 Bluetooth accessories (Smart Air Assist, SafetyPro AP2 / AP2 Max, SafetyPro IF2 / IF2 2.0, Fire Safety Set, …) are devices of their own, connected to the laser, with their own entities: gear, running, filter wear, connection, post-run time, buzzer and so on.
 

@@ -1023,6 +1023,19 @@
       "accessory_largepurifierv3_running": {
         "name": "Luftreiniger aktiv"
       },
+      "riser_base": {
+        "name": "Erhöhungssockel"
+      },
+      "riser_door": {
+        "name": "Sockeltür"
+      },
+      "riser_baseplate": {
+        "name": "Sockel-Bodenplatte",
+        "state": {
+          "on": "Eingesetzt",
+          "off": "Entfernt"
+        }
+      },
       "feeder_installed": {
         "name": "Förderband"
       },

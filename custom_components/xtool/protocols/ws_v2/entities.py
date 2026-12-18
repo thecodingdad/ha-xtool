@@ -3188,6 +3188,17 @@ def build_wsv2_binary_sensors(
                 BinarySensorDeviceClass.DOOR,
             )(coordinator)
         )
+    if model.has_riser:
+        entities.extend([
+            _bool_sensor_factory(
+                "riser_connected", "riser_base",
+                BinarySensorDeviceClass.PLUG, EntityCategory.DIAGNOSTIC,
+            )(coordinator),
+            _bool_sensor_factory(
+                "riser_door_open", "riser_door", BinarySensorDeviceClass.DOOR,
+            )(coordinator),
+            _bool_sensor_factory("riser_baseplate", "riser_baseplate")(coordinator),
+        ])
     if model.has_machine_lock or model.has_safety_key:
         # ``/peripheral/machine_lock`` reports the USB safety-key
         # presence, *not* a lid lock — Studio's transformResult is

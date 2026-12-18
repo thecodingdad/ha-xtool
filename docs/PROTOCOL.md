@@ -2755,7 +2755,7 @@ shown verbatim where they exist.
 | Endpoint | Frame method | Params | Request body | Response |
 |---|---|---|---|---|
 | `/v1/project/peripheral/lid` | GET / (push event) | — | — | `{state:"on"\|"off"}`. Also fires as `LID_STATE` push |
-| `/v1/project/peripheral/pallet` | GET | — | — | `{state:…}` — Studio's ``transformResult`` returns `e.state` |
+| `/v1/project/peripheral/pallet` | GET / (push event) | — | — | `{state, raiseKit_connected, raiseKit_door_state, raiseKit_pallet_state, raiseKit_placed_state}`, all booleans — Studio's ``transformResult`` returns `e.state`. On an M2 on firmware 40.141.015 with the riser fitted: `raiseKit_door_state` is true while the riser's door is closed (no push; it changes in the GET only), `raiseKit_pallet_state` true while its baseplate is in place (also pushed, as a REPORT with that one key: `{raiseKit_pallet_state: false}`). `state`, `raiseKit_connected` and `raiseKit_placed_state` stayed true through opening the door and taking the baseplate out. The accessory list's entry 87 changed with it: `M9444 … C1 D1 F1` with the baseplate in, `C0 D0 F1` with it out; it did not change when only the door moved |
 | `/v1/project/peripheral/fill-light` | GET | `?name=far\|near\|left\|right` | — | brightness blob (four-channel light) |
 | `/v1/project/peripheral/fill-light` | PUT | `?name=far\|near\|left\|right` | `{brightness:<n>}` | OK |
 | `/v1/project/peripheral/airPump-control` | POST | — | `{speed: 0-1000}`; Studio's turnOnAirPump sends 1000, turnOffAirPump 0 | OK — Studio's ``setAirPumpSpeed`` |

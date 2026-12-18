@@ -192,6 +192,7 @@ class M2WSV2Protocol(WSV2Protocol):
 
     _LATEST_STATE_FIELDS = WSV2Protocol._LATEST_STATE_FIELDS + (
         "laser_head_temperature", "enclosure_temperature",
+        "riser_connected", "riser_door_open", "riser_baseplate",
     )
 
     def __init__(self, host: str, port: int | None = None) -> None:
@@ -335,6 +336,30 @@ class M2WSV2Protocol(WSV2Protocol):
             return
         self._apply_m2_laser_head(head)
 
+    def _apply_m2_riser(self, pallet: Any) -> None:
+        """``{raiseKit_connected, raiseKit_door_state, raiseKit_pallet_state, …}``.
+
+        The door is closed and the baseplate in place while their state is
+        true. A push carries only the value that changed.
+        """
+        if not isinstance(pallet, dict):
+            return
+        connected = pallet.get("raiseKit_connected")
+        if isinstance(connected, bool):
+            self._latest["riser_connected"] = connected
+            if not connected:
+                self._latest["riser_door_open"] = None
+                self._latest["riser_baseplate"] = None
+                return
+        if not self._latest.get("riser_connected"):
+            return
+        door = pallet.get("raiseKit_door_state")
+        if isinstance(door, bool):
+            self._latest["riser_door_open"] = not door
+        baseplate = pallet.get("raiseKit_pallet_state")
+        if isinstance(baseplate, bool):
+            self._latest["riser_baseplate"] = baseplate
+
     async def _poll_m2_temperatures(self) -> None:
         """The head's ``{temp}`` and the enclosure's ``{topTemp, fanTemp}``, in °C.
 
@@ -413,6 +438,12 @@ class M2WSV2Protocol(WSV2Protocol):
                 state.cover_open = lid_state
             elif isinstance(lid_state, str):
                 state.cover_open = lid_state == "on"
+
+        # The riser: its door has no push, so with every poll.
+        try:
+            self._apply_m2_riser(await self.request(M2_PATH_PERIPHERAL_PALLET, "GET"))
+        except Exception as err:
+            _LOGGER.debug("M2 %s failed: %s", M2_PATH_PERIPHERAL_PALLET, err)
 
         # 3. Coordinate — laser-head X/Y/Z position.
         try:
@@ -883,6 +914,10 @@ class M2WSV2Protocol(WSV2Protocol):
                     )
                     if fw_ver:
                         self._latest["firmware_version"] = str(fw_ver)
+            return
+
+        if url == M2_PATH_PERIPHERAL_PALLET:
+            self._apply_m2_riser(payload)
             return
 
         if url == M2_PATH_ACCESSORY_MESSAGE:
