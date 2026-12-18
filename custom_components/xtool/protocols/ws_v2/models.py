@@ -622,6 +622,7 @@ XTOOL_M2_WSV2 = XtoolDeviceModel(
     has_smoking_fan=True,
     has_cover_sensor=True,
     has_laser_head_position=True,
+    has_head_temperature=True,
     has_inkjet=True,
     has_beeper=True,
     has_flame_alarm=True,

@@ -2767,12 +2767,12 @@ shown verbatim where they exist.
 | Endpoint | Frame method | Params | Request body | Response |
 |---|---|---|---|---|
 | `/v1/project/laser-head/info` | GET / (push event) | — | — | The fitted head. An M2 on firmware 40.141.015 with the 20 W blue laser: `{type:"LASER_BLUE_20W", typeId:21, sn, manufacture, workTime, cleanTime, touchCleanTime, direction:"vertical", crosswiseVibration, verticalVibration, timeRecordCrosswise, timeRecordVibration, offsetCalibrationKx/Ky/Nx/Ny}` — no `power` field; the power is in `type` only. `workTime` is the head's own working time in seconds: it grows by a job's duration (15973 s on that M2 when the statistics' `totalTime` was 16164 s). Also fires as `HEAD_CHANGE` push when the user swaps tool heads |
-| `/v1/project/laser-head/get-temp` | GET | — | — | laser-head temperature blob |
+| `/v1/project/laser-head/get-temp` | GET | — | — | `{temp}` — the head's temperature in °C, a float (`17.19` on an idle M2 on firmware 40.141.015 in a 22 °C enclosure) |
 | `/v1/project/laser-head/fan-control` | POST | — | speed body | OK |
 | `/v1/project/laser-head/cleaning` | POST | — | `{setZero:false\|true}` | OK |
 | `/v1/project/laser-head/touch-cleaning` | POST | — | `{setZero:false\|true}` | OK |
 | `/v1/project/laser-head/weak-laser` | POST | — | enable / power body | OK |
-| `/v1/project/ntc/temperature` | GET | — | — | `{topTemp,fanTemp}` (Studio's ``getNtcTemperature`` slices these two only) |
+| `/v1/project/ntc/temperature` | GET | — | — | `{topTemp,fanTemp}` in °C, floats (Studio's ``getNtcTemperature`` slices these two only). An M2 on firmware 40.141.015 with the 20 W blue laser: `{topTemp: 22.12, fanTemp: -1.0}` |
 | `/v1/project/device/coordinate` | GET | — | — | `{x,y,z}` — laser-head position |
 | `/v1/project/device/control` | POST | `?action=START\|PAUSE\|RESUME\|CANCEL` | — | (see Status section) |
 | `/v1/project/control/home` | POST | `?axis=ALL\|Z` | — | OK. Studio's ``resetLaserHead`` / ``resetLaserHeadZAxis`` |

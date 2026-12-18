@@ -596,6 +596,12 @@
       "z_temperature": {
         "name": "Z-Achsen-Temperatur"
       },
+      "laser_head_temperature": {
+        "name": "Laserkopf-Temperatur"
+      },
+      "enclosure_temperature": {
+        "name": "Gehäusetemperatur"
+      },
       "workhead_id": {
         "name": "Werkzeug",
         "state": {

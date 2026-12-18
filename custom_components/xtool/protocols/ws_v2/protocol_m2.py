@@ -188,6 +188,10 @@ class M2WSV2Protocol(WSV2Protocol):
     # config-blob cadence.
     _INKJET_POLL_EVERY = 6
 
+    _LATEST_STATE_FIELDS = WSV2Protocol._LATEST_STATE_FIELDS + (
+        "laser_head_temperature", "enclosure_temperature",
+    )
+
     def __init__(self, host: str, port: int | None = None) -> None:
         # Match base signature (port has a default in the base).
         if port is None:
@@ -326,6 +330,24 @@ class M2WSV2Protocol(WSV2Protocol):
             return
         self._apply_m2_laser_head(head)
 
+    async def _poll_m2_temperatures(self) -> None:
+        """The head's ``{temp}`` and the enclosure's ``{topTemp, fanTemp}``, in °C.
+
+        ``fanTemp`` is -1.0 on an M2 with the 20 W blue laser.
+        """
+        for url, key, field in (
+            (M2_PATH_LASER_HEAD_TEMP, "temp", "laser_head_temperature"),
+            (M2_PATH_NTC_TEMP, "topTemp", "enclosure_temperature"),
+        ):
+            try:
+                reply = await self.request(url, "GET")
+            except Exception as err:
+                _LOGGER.debug("M2 %s failed: %s", url, err)
+                continue
+            value = reply.get(key) if isinstance(reply, dict) else None
+            if isinstance(value, (int, float)) and not isinstance(value, bool):
+                self._latest[field] = float(value)
+
     async def _poll_m2_smoke_fan(self, state: XtoolDeviceState) -> None:
         """Best-effort GET on the smoke-fan URL.
 
@@ -420,6 +442,7 @@ class M2WSV2Protocol(WSV2Protocol):
         if slow_tick:
             await self._poll_m2_configs()
             await self._poll_m2_laser_head()
+            await self._poll_m2_temperatures()
         if slow_tick or self._awaiting_job_time:
             await self._poll_m2_statistics(state)
 

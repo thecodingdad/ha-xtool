@@ -596,6 +596,12 @@
       "z_temperature": {
         "name": "Z-axis temperature"
       },
+      "laser_head_temperature": {
+        "name": "Laser head temperature"
+      },
+      "enclosure_temperature": {
+        "name": "Enclosure temperature"
+      },
       "workhead_id": {
         "name": "Workhead",
         "state": {

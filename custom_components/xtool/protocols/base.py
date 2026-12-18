@@ -273,6 +273,9 @@ class XtoolDeviceModel:
     has_purifier_timeout: bool = False
     has_water_cooling: bool = False  # REST: F1 Ultra fiber-laser water loop
     has_z_temp: bool = False  # REST: M1 Ultra Z-axis NTC temperature
+    # M2: the head's and the enclosure's temperature
+    # (``/v1/project/laser-head/get-temp``, ``/v1/project/ntc/temperature``)
+    has_head_temperature: bool = False
     has_workhead_id: bool = False  # REST: MetalFab detects mounted welding gun head
     # M1 Ultra: quick-swap module, basic carriage tool and the blade in
     # the multi-function carriage (``workhead_ID`` / ``knife_head``).
@@ -472,6 +475,8 @@ class XtoolDeviceState:
     water_temperature: float | None = None  # F1 Ultra
     water_flow: float | None = None  # F1 Ultra
     z_temperature: float | None = None  # M1 Ultra
+    laser_head_temperature: float | None = None  # M2
+    enclosure_temperature: float | None = None  # M2 (``topTemp``)
     workhead_id: str = ""  # mounted tool head (MetalFab raw ID, M1 Ultra tool_heads option)
     basic_carriage: str | None = None  # M1 Ultra basic carriage tool
     blade: str | None = None  # M1 Ultra blade in the multi-function carriage
