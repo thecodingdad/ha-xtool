@@ -368,6 +368,9 @@ class XtoolDeviceModel:
     # passes M-codes to them by accessory id: ``/v1/platform/accessories``
     # (X1).
     has_platform_accessories: bool = False
+    # The laser lists its accessories with each one's last report
+    # (``common_status``), and nothing is passed to them (M2).
+    has_listed_accessories: bool = False
     # A fire warning from the alarm Studio treats as fire (X1: code 1001),
     # on a model whose other alarms are generic.
     has_fire_alarm_code: bool = False

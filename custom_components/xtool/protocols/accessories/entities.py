@@ -870,13 +870,15 @@ def build_accessory_entities(
     out: list[Any] = []
     fields = accessory.fields
     specs = definition.entities
+    listed_only = coordinator.model.has_listed_accessories
     if accessory.via_platform:
-        # Only the controls confirmed on the platform 2.0 path
-        specs = definition.platform_entities if definition.platform_entities is not None else tuple(
+        # Only the controls confirmed on the platform 2.0 path; none
+        # where nothing is passed to the accessory
+        specs = definition.platform_entities if definition.platform_entities is not None and not listed_only else tuple(
             spec for spec in definition.entities
             if spec.write_mcode is None and spec.write_action is None
         )
-    has_update_entity = bool(definition.firmware_content_id)
+    has_update_entity = bool(definition.firmware_content_id) and not listed_only
     for spec in specs:
         cls = _PLATFORM_TO_CLASS.get(spec.platform)
         if cls is None:

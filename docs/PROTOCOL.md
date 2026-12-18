@@ -2816,7 +2816,7 @@ shown verbatim where they exist.
 
 | Endpoint | Frame method | Params | Request body | Response |
 |---|---|---|---|---|
-| `/v1/platform/accessories/list` | GET | — | — | `{<dev_id>:{status,version:{app_version,boot_version},bootloader_status},…}` — Studio's `getAccessoriesListViaV2Platform` walks the dict |
+| `/v1/platform/accessories/list` | GET | — | — | Studio's `getAccessoriesListViaV2Platform`. An M2 on firmware 40.141.015 answers with a list, one entry per accessory type it knows: `[{dev_id, status, name, common_status, bootloader_status, version:{app_version, boot_version, hard_version}}]`; `status` true = connected, `common_status` the accessory's last report. Seen with a Fire Safety Set 2 and a riser fitted: 71 (the Bluetooth module), 82 (Fire Safety Set 2, `common_status` its `M9033 A40.223.004.5222.01.B02 J0 S0 G2 T297 W1060 E:"<sn>"`) and 87 (`M9444 A40.141.001.572A.01.B04 B40.141.001.572A.00.B01 C1 D1 F1`) connected; 48, 50, 52, 69, 70, 74, 76, 78 and 85 not. The Fire Safety Set 2's `M9033` also arrives as the REPORT `/v1/project/accessory/message` `{dev_id: 82, message}` every few seconds |
 | `/v1/platform/accessories/control` | POST | `?id=<dev_id>` | M-code passthrough body | F0F7-framed accessory reply (same as WS-V2 `/v1/parts/control`) |
 | `/v1/platform/accessories/upgrade` | POST | — | firmware blob | OK — Studio's `startAccessoryFirmwareUpgrade` |
 | `/v1/project/accessory/list` | GET | — | — | paired accessory list |

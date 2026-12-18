@@ -69,6 +69,8 @@ M2_PATH_DEVICE_CONTROL = "/v1/project/device/control"
 M2_PATH_STATISTICS = "/v1/project/process/statistics"
 M2_PATH_PROCESS_EVENT = "/v1/platform/device/process"
 M2_PATH_WIFI_INFO = "/v1/platform/wifi/info"
+M2_PATH_ACCESSORIES = "/v1/platform/accessories/list"
+M2_PATH_ACCESSORY_MESSAGE = "/v1/project/accessory/message"  # push only
 # Process-event actions (Studio's start / ready / pause / resume / cancel /
 # finish) that are Job events; pause and resume come from the status.
 _M2_PROCESS_EVENTS: dict[str, str] = {
@@ -203,6 +205,9 @@ class M2WSV2Protocol(WSV2Protocol):
         # with the time they reported before
         self._awaiting_job_time = False
         self._job_time_before: int | None = None
+        # (accessory id, M-code report) from the accessory message pushes,
+        # until the coordinator applies them
+        self.pending_accessory_messages: list[tuple[int, str]] = []
 
     # --- Status (overrides base _poll_runtime_status) ----------------------
 
@@ -591,6 +596,17 @@ class M2WSV2Protocol(WSV2Protocol):
             self._latest["mac_address"] = info.mac_address
         return info
 
+    # --- Accessories --------------------------------------------------------
+
+    async def platform_accessories(self) -> list[dict[str, Any]]:
+        """The laser's accessory list: ``[{dev_id, status, common_status, version, …}]``.
+
+        ``status`` is true for the connected ones, Bluetooth and wired;
+        ``common_status`` is the accessory's last report.
+        """
+        reply = await self.request(M2_PATH_ACCESSORIES, "GET", timeout=10.0)
+        return [entry for entry in reply if isinstance(entry, dict)] if isinstance(reply, list) else []
+
     # --- Config writes ----------------------------------------------------
 
     async def set_config(self, key: str, value: Any) -> dict[str, Any]:
@@ -867,6 +883,17 @@ class M2WSV2Protocol(WSV2Protocol):
                     )
                     if fw_ver:
                         self._latest["firmware_version"] = str(fw_ver)
+            return
+
+        if url == M2_PATH_ACCESSORY_MESSAGE:
+            # {dev_id, message}: an accessory's own report, e.g. the Fire
+            # Safety Set 2's M9033 every few seconds
+            if (
+                isinstance(payload, dict)
+                and isinstance(payload.get("dev_id"), int)
+                and isinstance(payload.get("message"), str)
+            ):
+                self.pending_accessory_messages.append((payload["dev_id"], payload["message"]))
             return
 
         if url == M2_PATH_LASER_HEAD_INFO:

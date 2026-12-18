@@ -79,9 +79,7 @@ X1_PATH_PRINTHEAD = "/v1/project/printhead/printhead-status"
 X1_PATH_WIFI = "/v1/platform/wifi/connected-info"
 X1_PATH_ALARM_RECORDS = "/v1/project/alarm/records"
 X1_PATH_ALARM = "/v1/platform/device/alarm"  # notice only
-X1_PATH_ACCESSORIES = "/v1/platform/accessories/list"
 X1_PATH_ACCESSORY_CONTROL = "/v1/platform/accessories/control"
-X1_PATH_ACCESSORY_MESSAGE = "/v1/project/accessory/message"  # push only
 
 # The X1's Bluetooth module, reached as an accessory. Studio's accessory
 # window: scan on (180 s), the found list read again and again, connect
@@ -244,9 +242,6 @@ class X1WSV2Protocol(M2WSV2Protocol):
     def __init__(self, host: str, port: int | None = None) -> None:
         super().__init__(host, port)
         self._x1_poll_counter = 0
-        # (accessory id, M-code report) from the accessory message pushes,
-        # until the coordinator applies them
-        self.pending_accessory_messages: list[tuple[int, str]] = []
         # The running uploads by channel, each with the finish it waits for
         self._upload_finish: dict[int, asyncio.Future[dict[str, Any]]] = {}
         # The running accessory update's progress (0-1), from its pushes
@@ -362,14 +357,6 @@ class X1WSV2Protocol(M2WSV2Protocol):
                     self._latest[field] = reply[key] == "block"
 
     # --- Accessories ---------------------------------------------------------
-
-    async def platform_accessories(self) -> list[dict[str, Any]]:
-        """The laser's accessory list: ``[{dev_id, status, version, …}]``.
-
-        ``status`` is true for the connected ones, Bluetooth and wired.
-        """
-        reply = await self.request(X1_PATH_ACCESSORIES, "GET", timeout=10.0)
-        return [entry for entry in reply if isinstance(entry, dict)] if isinstance(reply, list) else []
 
     async def accessory_command(self, accessory_id: int, mcode: str) -> str | None:
         """Pass an M-code to an accessory, as Studio's platform 2.0 path does.
@@ -834,10 +821,5 @@ class X1WSV2Protocol(M2WSV2Protocol):
             # {progress}: 0-1 (Studio counts 1 as done)
             if isinstance(payload.get("progress"), (int, float)):
                 self._accessory_upgrade_progress = float(payload["progress"])
-        elif url == X1_PATH_ACCESSORY_MESSAGE:
-            # {dev_id, message}: an accessory's own report, e.g. the Fire
-            # Safety Set 2's M9033 about every 2 s
-            if isinstance(payload.get("dev_id"), int) and isinstance(payload.get("message"), str):
-                self.pending_accessory_messages.append((payload["dev_id"], payload["message"]))
         else:
             super()._dispatch_m2_report(url, payload)
