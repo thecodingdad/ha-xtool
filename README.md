@@ -108,14 +108,14 @@ Only the entities the model and its connected accessories support are created.
 | Task time | Elapsed time of the current or last job |
 | Last job time | Duration of the last finished job (**F2 Ultra UV**: kept across restarts) |
 | Working mode | Cut / engrave / knife / inkjet / … (V1 firmware, D series) |
-| Working time / Session count / Standby time / Tool runtime | Lifetime totals |
+| Working time / Session count / Standby time / Tool runtime | Lifetime totals (**M2**: Tool runtime is the fitted head's own working time) |
 | Laser position X / Y / Z | Laser-head position in mm (**X1**: X / Y) |
 | Fire level | Flame-detection level |
 | Air-Assist level | Air-Assist gear (0-4) |
 | Workhead / Workhead Z height | Fitted workhead and its Z offset |
 | Workhead / Basic carriage / Blade | **M1 Ultra.** The quick-swap module (10W / 20W laser module, multi-function carriage, inkjet module), the tool in the basic carriage (fine-point pen, fine-point blade, hot foil pen) and, with the multi-function carriage fitted, its blade (cutting blade, rotary blade, foil transfer tip; *none* until synced with Sync blade, unavailable without the multi-function carriage). Read while the laser is awake. |
 | Z-axis temperature / Water temperature / Water flow rate / Gyro X / Y / Z | As reported by the laser |
-| Print tool type / Hardware type | As reported by the laser (not on the M1 Ultra with V2 firmware, which does not report the tool type or tool runtime) |
+| Print tool type / Hardware type | As reported by the laser (**M2**: the fitted head, e.g. `LASER_BLUE_20W`; not on the M1 Ultra with V2 firmware, which does not report the tool type or tool runtime) |
 | AP2 filters / AP2 sensor D / S / Purifier speed | AP2 air cleaner: filter remaining, particle sensors, speed |
 | Ink level cyan / magenta / yellow / black | **M2.** Remaining ink |
 | *&lt;cartridge&gt;* ink / Moisturizing fluid 1 / 2 | **O1 Omni.** Remaining % per cartridge and tank. Added once the printer reports the slot, also when it was asleep at start-up or a cartridge goes into an empty slot |

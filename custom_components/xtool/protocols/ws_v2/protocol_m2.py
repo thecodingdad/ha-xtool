@@ -297,9 +297,7 @@ class M2WSV2Protocol(WSV2Protocol):
         total = _to_int(stats.get("totalTime"))
         if total is not None:
             state.working_seconds = total
-            state.tool_runtime_seconds = total
             self._latest["working_seconds"] = total
-            self._latest["tool_runtime_seconds"] = total
         standby = _to_int(stats.get("standbyTime"))
         if standby is not None:
             state.standby_seconds = standby
@@ -308,6 +306,25 @@ class M2WSV2Protocol(WSV2Protocol):
         if count is not None:
             state.session_count = count
             self._latest["session_count"] = count
+
+    def _apply_m2_laser_head(self, head: Any) -> None:
+        """The fitted head: ``{type: "LASER_BLUE_20W", workTime: <s>, …}``."""
+        if not isinstance(head, dict):
+            return
+        head_type = head.get("type")
+        if isinstance(head_type, str) and head_type:
+            self._latest["print_tool_type"] = head_type
+        work_time = head.get("workTime")
+        if isinstance(work_time, int) and not isinstance(work_time, bool):
+            self._latest["tool_runtime_seconds"] = work_time
+
+    async def _poll_m2_laser_head(self) -> None:
+        try:
+            head = await self.request(M2_PATH_LASER_HEAD_INFO, "GET")
+        except Exception as err:
+            _LOGGER.debug("M2 %s failed: %s", M2_PATH_LASER_HEAD_INFO, err)
+            return
+        self._apply_m2_laser_head(head)
 
     async def _poll_m2_smoke_fan(self, state: XtoolDeviceState) -> None:
         """Best-effort GET on the smoke-fan URL.
@@ -398,10 +415,11 @@ class M2WSV2Protocol(WSV2Protocol):
         # 5. Smoke-fan running state (every tick, defensive GET).
         await self._poll_m2_smoke_fan(state)
 
-        # 6/7. Configs + statistics — slow cadence; the statistics also
-        # right after a job, for its time.
+        # 6/7. Configs, head + statistics — slow cadence; the statistics
+        # also right after a job, for its time.
         if slow_tick:
             await self._poll_m2_configs()
+            await self._poll_m2_laser_head()
         if slow_tick or self._awaiting_job_time:
             await self._poll_m2_statistics(state)
 
@@ -826,6 +844,11 @@ class M2WSV2Protocol(WSV2Protocol):
                     )
                     if fw_ver:
                         self._latest["firmware_version"] = str(fw_ver)
+            return
+
+        if url == M2_PATH_LASER_HEAD_INFO:
+            # HEAD_CHANGE: another head was fitted.
+            self._apply_m2_laser_head(payload)
             return
 
         if url == M2_PATH_WIFI_INFO:

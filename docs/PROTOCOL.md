@@ -2766,7 +2766,7 @@ shown verbatim where they exist.
 
 | Endpoint | Frame method | Params | Request body | Response |
 |---|---|---|---|---|
-| `/v1/project/laser-head/info` | GET / (push event) | — | — | `{type, power, …}`. Also fires as `HEAD_CHANGE` push when the user swaps tool heads |
+| `/v1/project/laser-head/info` | GET / (push event) | — | — | The fitted head. An M2 on firmware 40.141.015 with the 20 W blue laser: `{type:"LASER_BLUE_20W", typeId:21, sn, manufacture, workTime, cleanTime, touchCleanTime, direction:"vertical", crosswiseVibration, verticalVibration, timeRecordCrosswise, timeRecordVibration, offsetCalibrationKx/Ky/Nx/Ny}` — no `power` field; the power is in `type` only. `workTime` is the head's own working time in seconds: it grows by a job's duration (15973 s on that M2 when the statistics' `totalTime` was 16164 s). Also fires as `HEAD_CHANGE` push when the user swaps tool heads |
 | `/v1/project/laser-head/get-temp` | GET | — | — | laser-head temperature blob |
 | `/v1/project/laser-head/fan-control` | POST | — | speed body | OK |
 | `/v1/project/laser-head/cleaning` | POST | — | `{setZero:false\|true}` | OK |
