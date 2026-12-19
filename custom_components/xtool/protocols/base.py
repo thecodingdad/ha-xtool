@@ -119,6 +119,9 @@ class AccessoryState:
     # ``/v1/platform/accessories``): the definition's
     # ``platform_entities``, else its entities without controls.
     via_platform: bool = False
+    # Read from the laser's list alone (M2): nothing is passed to it, so
+    # it has no controls and no firmware update.
+    listed_only: bool = False
 
 
 @dataclass
@@ -273,6 +276,11 @@ class XtoolDeviceModel:
     has_purifier_timeout: bool = False
     has_water_cooling: bool = False  # REST: F1 Ultra fiber-laser water loop
     has_z_temp: bool = False  # REST: M1 Ultra Z-axis NTC temperature
+    # M2: the riser with its door and baseplate (``/v1/project/peripheral/pallet``)
+    has_riser: bool = False
+    # M2: the head's and the enclosure's temperature
+    # (``/v1/project/laser-head/get-temp``, ``/v1/project/ntc/temperature``)
+    has_head_temperature: bool = False
     has_workhead_id: bool = False  # REST: MetalFab detects mounted welding gun head
     # M1 Ultra: quick-swap module, basic carriage tool and the blade in
     # the multi-function carriage (``workhead_ID`` / ``knife_head``).
@@ -365,6 +373,9 @@ class XtoolDeviceModel:
     # passes M-codes to them by accessory id: ``/v1/platform/accessories``
     # (X1).
     has_platform_accessories: bool = False
+    # The laser lists its accessories with each one's last report
+    # (``common_status``), and nothing is passed to them (M2).
+    has_listed_accessories: bool = False
     # A fire warning from the alarm Studio treats as fire (X1: code 1001),
     # on a model whose other alarms are generic.
     has_fire_alarm_code: bool = False
@@ -472,6 +483,8 @@ class XtoolDeviceState:
     water_temperature: float | None = None  # F1 Ultra
     water_flow: float | None = None  # F1 Ultra
     z_temperature: float | None = None  # M1 Ultra
+    laser_head_temperature: float | None = None  # M2
+    enclosure_temperature: float | None = None  # M2 (``topTemp``)
     workhead_id: str = ""  # mounted tool head (MetalFab raw ID, M1 Ultra tool_heads option)
     basic_carriage: str | None = None  # M1 Ultra basic carriage tool
     blade: str | None = None  # M1 Ultra blade in the multi-function carriage
@@ -480,6 +493,9 @@ class XtoolDeviceState:
     md_mode_enabled: bool | None = None  # config kv mdMode (Studio: "Access control")
     # Push peripheral states
     drawer_open: bool | None = None  # /peripheral/drawer
+    riser_connected: bool | None = None  # M2
+    riser_door_open: bool | None = None  # M2; None without a riser
+    riser_baseplate: bool | None = None  # M2: in place; None without a riser
     cooling_fan_running: bool | None = None  # /peripheral/cooling_fan
     smoking_fan_running: bool | None = None  # /peripheral/smoking_fan (REST)
     smoking_fan_installed: bool | None = None  # V2 smoking_fan install state

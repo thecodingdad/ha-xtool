@@ -2755,7 +2755,7 @@ shown verbatim where they exist.
 | Endpoint | Frame method | Params | Request body | Response |
 |---|---|---|---|---|
 | `/v1/project/peripheral/lid` | GET / (push event) | — | — | `{state:"on"\|"off"}`. Also fires as `LID_STATE` push |
-| `/v1/project/peripheral/pallet` | GET | — | — | `{state:…}` — Studio's ``transformResult`` returns `e.state` |
+| `/v1/project/peripheral/pallet` | GET / (push event) | — | — | `{state, raiseKit_connected, raiseKit_door_state, raiseKit_pallet_state, raiseKit_placed_state}`, all booleans — Studio's ``transformResult`` returns `e.state`. On an M2 on firmware 40.141.015 with the riser fitted: `raiseKit_door_state` is true while the riser's door is closed (no push; it changes in the GET only), `raiseKit_pallet_state` true while its baseplate is in place (also pushed, as a REPORT with that one key: `{raiseKit_pallet_state: false}`). `state`, `raiseKit_connected` and `raiseKit_placed_state` stayed true through opening the door and taking the baseplate out. The accessory list's entry 87 changed with it: `M9444 … C1 D1 F1` with the baseplate in, `C0 D0 F1` with it out; it did not change when only the door moved |
 | `/v1/project/peripheral/fill-light` | GET | `?name=far\|near\|left\|right` | — | brightness blob (four-channel light) |
 | `/v1/project/peripheral/fill-light` | PUT | `?name=far\|near\|left\|right` | `{brightness:<n>}` | OK |
 | `/v1/project/peripheral/airPump-control` | POST | — | `{speed: 0-1000}`; Studio's turnOnAirPump sends 1000, turnOffAirPump 0 | OK — Studio's ``setAirPumpSpeed`` |
@@ -2766,13 +2766,13 @@ shown verbatim where they exist.
 
 | Endpoint | Frame method | Params | Request body | Response |
 |---|---|---|---|---|
-| `/v1/project/laser-head/info` | GET / (push event) | — | — | `{type, power, …}`. Also fires as `HEAD_CHANGE` push when the user swaps tool heads |
-| `/v1/project/laser-head/get-temp` | GET | — | — | laser-head temperature blob |
+| `/v1/project/laser-head/info` | GET / (push event) | — | — | The fitted head. An M2 on firmware 40.141.015 with the 20 W blue laser: `{type:"LASER_BLUE_20W", typeId:21, sn, manufacture, workTime, cleanTime, touchCleanTime, direction:"vertical", crosswiseVibration, verticalVibration, timeRecordCrosswise, timeRecordVibration, offsetCalibrationKx/Ky/Nx/Ny}` — no `power` field; the power is in `type` only. `workTime` is the head's own working time in seconds: it grows by a job's duration (15973 s on that M2 when the statistics' `totalTime` was 16164 s). Also fires as `HEAD_CHANGE` push when the user swaps tool heads |
+| `/v1/project/laser-head/get-temp` | GET | — | — | `{temp}` — the head's temperature in °C, a float (`17.19` on an idle M2 on firmware 40.141.015 in a 22 °C enclosure) |
 | `/v1/project/laser-head/fan-control` | POST | — | speed body | OK |
 | `/v1/project/laser-head/cleaning` | POST | — | `{setZero:false\|true}` | OK |
 | `/v1/project/laser-head/touch-cleaning` | POST | — | `{setZero:false\|true}` | OK |
 | `/v1/project/laser-head/weak-laser` | POST | — | enable / power body | OK |
-| `/v1/project/ntc/temperature` | GET | — | — | `{topTemp,fanTemp}` (Studio's ``getNtcTemperature`` slices these two only) |
+| `/v1/project/ntc/temperature` | GET | — | — | `{topTemp,fanTemp}` in °C, floats (Studio's ``getNtcTemperature`` slices these two only). An M2 on firmware 40.141.015 with the 20 W blue laser: `{topTemp: 22.12, fanTemp: -1.0}` |
 | `/v1/project/device/coordinate` | GET | — | — | `{x,y,z}` — laser-head position |
 | `/v1/project/device/control` | POST | `?action=START\|PAUSE\|RESUME\|CANCEL` | — | (see Status section) |
 | `/v1/project/control/home` | POST | `?axis=ALL\|Z` | — | OK. Studio's ``resetLaserHead`` / ``resetLaserHeadZAxis`` |
@@ -2816,7 +2816,7 @@ shown verbatim where they exist.
 
 | Endpoint | Frame method | Params | Request body | Response |
 |---|---|---|---|---|
-| `/v1/platform/accessories/list` | GET | — | — | `{<dev_id>:{status,version:{app_version,boot_version},bootloader_status},…}` — Studio's `getAccessoriesListViaV2Platform` walks the dict |
+| `/v1/platform/accessories/list` | GET | — | — | Studio's `getAccessoriesListViaV2Platform`. An M2 on firmware 40.141.015 answers with a list, one entry per accessory type it knows: `[{dev_id, status, name, common_status, bootloader_status, version:{app_version, boot_version, hard_version}}]`; `status` true = connected, `common_status` the accessory's last report. Seen with a Fire Safety Set 2 and a riser fitted: 71 (the Bluetooth module), 82 (Fire Safety Set 2, `common_status` its `M9033 A40.223.004.5222.01.B02 J0 S0 G2 T297 W1060 E:"<sn>"`) and 87 (`M9444 A40.141.001.572A.01.B04 B40.141.001.572A.00.B01 C1 D1 F1`) connected; 48, 50, 52, 69, 70, 74, 76, 78 and 85 not. The Fire Safety Set 2's `M9033` also arrives as the REPORT `/v1/project/accessory/message` `{dev_id: 82, message}` every few seconds |
 | `/v1/platform/accessories/control` | POST | `?id=<dev_id>` | M-code passthrough body | F0F7-framed accessory reply (same as WS-V2 `/v1/parts/control`) |
 | `/v1/platform/accessories/upgrade` | POST | — | firmware blob | OK — Studio's `startAccessoryFirmwareUpgrade` |
 | `/v1/project/accessory/list` | GET | — | — | paired accessory list |

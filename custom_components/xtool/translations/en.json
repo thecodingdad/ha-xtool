@@ -596,6 +596,12 @@
       "z_temperature": {
         "name": "Z-axis temperature"
       },
+      "laser_head_temperature": {
+        "name": "Laser head temperature"
+      },
+      "enclosure_temperature": {
+        "name": "Enclosure temperature"
+      },
       "workhead_id": {
         "name": "Workhead",
         "state": {
@@ -1016,6 +1022,19 @@
       },
       "accessory_largepurifierv3_running": {
         "name": "Air cleaner running"
+      },
+      "riser_base": {
+        "name": "Riser base"
+      },
+      "riser_door": {
+        "name": "Riser door"
+      },
+      "riser_baseplate": {
+        "name": "Riser baseplate",
+        "state": {
+          "on": "Installed",
+          "off": "Removed"
+        }
       },
       "feeder_installed": {
         "name": "Feeder"

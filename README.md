@@ -108,14 +108,15 @@ Only the entities the model and its connected accessories support are created.
 | Task time | Elapsed time of the current or last job |
 | Last job time | Duration of the last finished job (**F2 Ultra UV**: kept across restarts) |
 | Working mode | Cut / engrave / knife / inkjet / … (V1 firmware, D series) |
-| Working time / Session count / Standby time / Tool runtime | Lifetime totals |
+| Working time / Session count / Standby time / Tool runtime | Lifetime totals (**M2**: Tool runtime is the fitted head's own working time) |
 | Laser position X / Y / Z | Laser-head position in mm (**X1**: X / Y) |
 | Fire level | Flame-detection level |
 | Air-Assist level | Air-Assist gear (0-4) |
 | Workhead / Workhead Z height | Fitted workhead and its Z offset |
 | Workhead / Basic carriage / Blade | **M1 Ultra.** The quick-swap module (10W / 20W laser module, multi-function carriage, inkjet module), the tool in the basic carriage (fine-point pen, fine-point blade, hot foil pen) and, with the multi-function carriage fitted, its blade (cutting blade, rotary blade, foil transfer tip; *none* until synced with Sync blade, unavailable without the multi-function carriage). Read while the laser is awake. |
 | Z-axis temperature / Water temperature / Water flow rate / Gyro X / Y / Z | As reported by the laser |
-| Print tool type / Hardware type | As reported by the laser (not on the M1 Ultra with V2 firmware, which does not report the tool type or tool runtime) |
+| Laser head temperature / Enclosure temperature | **M2.** The fitted head's temperature and the enclosure's (its `topTemp` sensor) |
+| Print tool type / Hardware type | As reported by the laser (**M2**: the fitted head, e.g. `LASER_BLUE_20W`; not on the M1 Ultra with V2 firmware, which does not report the tool type or tool runtime) |
 | AP2 filters / AP2 sensor D / S / Purifier speed | AP2 air cleaner: filter remaining, particle sensors, speed |
 | Ink level cyan / magenta / yellow / black | **M2.** Remaining ink |
 | *&lt;cartridge&gt;* ink / Moisturizing fluid 1 / 2 | **O1 Omni.** Remaining % per cartridge and tank. Added once the printer reports the slot, also when it was asleep at start-up or a cartridge goes into an empty slot |
@@ -147,8 +148,11 @@ Only the entities the model and its connected accessories support are created.
 | Feeder / Feeder front sensor / Feeder rear sensor | **X1.** The conveyor feeder is fitted; material is at its front or rear sensor |
 | Diode laser module / Inkjet module | **X1.** The module is fitted (diagnostic) |
 | Inkjet head capped / Toner installed / Inkjet head calibrated | **M2** |
+| Riser base / Riser door / Riser baseplate | **M2.** The riser fitted (diagnostic), its door open, and its baseplate in place; door and baseplate are unknown without a riser |
 
 Bluetooth accessories (Smart Air Assist, SafetyPro AP2 / AP2 Max, SafetyPro IF2 / IF2 2.0, Fire Safety Set, …) are devices of their own, connected to the laser, with their own entities: gear, running, filter wear, connection, post-run time, buzzer and so on.
+
+On the **M2** the Fire Safety Set 2 is read from the laser's own accessory list (nothing is sent to it, and it has no firmware update entity).
 
 The **Fire Safety Set 2** shows Extinguishing (on while it sprays), Gas cylinder, Gas level (0-3, as Studio shows it), the Problem sensors Gas reserve, Extinguisher drive and Cylinder calibration, and Gas remaining (diagnostic, the raw value Studio reads).
 

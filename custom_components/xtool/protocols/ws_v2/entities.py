@@ -307,6 +307,22 @@ _GATED_SENSOR_DESCRIPTIONS: tuple[
     (_WIFI_SIGNAL_DESCRIPTION, "has_laser_info"),
     (_WIFI_SIGNAL_DESCRIPTION, "has_wifi_signal"),
     *((description, "has_wifi_info") for description in _WIFI_INFO_DESCRIPTIONS),
+    *(
+        (
+            XtoolSensorEntityDescription(
+                key=key,
+                translation_key=key,
+                device_class=SensorDeviceClass.TEMPERATURE,
+                native_unit_of_measurement=UnitOfTemperature.CELSIUS,
+                state_class=SensorStateClass.MEASUREMENT,
+                suggested_display_precision=1,
+                entity_category=EntityCategory.DIAGNOSTIC,
+                value_fn=lambda state, _, key=key: getattr(state, key),
+            ),
+            "has_head_temperature",
+        )
+        for key in ("laser_head_temperature", "enclosure_temperature")
+    ),
     (_POSITION_X_DESCRIPTION, "has_laser_head_position"),
     (_POSITION_X_DESCRIPTION, "has_xy_position"),
     (_POSITION_Y_DESCRIPTION, "has_laser_head_position"),
@@ -3172,6 +3188,17 @@ def build_wsv2_binary_sensors(
                 BinarySensorDeviceClass.DOOR,
             )(coordinator)
         )
+    if model.has_riser:
+        entities.extend([
+            _bool_sensor_factory(
+                "riser_connected", "riser_base",
+                BinarySensorDeviceClass.PLUG, EntityCategory.DIAGNOSTIC,
+            )(coordinator),
+            _bool_sensor_factory(
+                "riser_door_open", "riser_door", BinarySensorDeviceClass.DOOR,
+            )(coordinator),
+            _bool_sensor_factory("riser_baseplate", "riser_baseplate")(coordinator),
+        ])
     if model.has_machine_lock or model.has_safety_key:
         # ``/peripheral/machine_lock`` reports the USB safety-key
         # presence, *not* a lid lock — Studio's transformResult is

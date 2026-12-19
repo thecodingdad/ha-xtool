@@ -69,6 +69,8 @@ M2_PATH_DEVICE_CONTROL = "/v1/project/device/control"
 M2_PATH_STATISTICS = "/v1/project/process/statistics"
 M2_PATH_PROCESS_EVENT = "/v1/platform/device/process"
 M2_PATH_WIFI_INFO = "/v1/platform/wifi/info"
+M2_PATH_ACCESSORIES = "/v1/platform/accessories/list"
+M2_PATH_ACCESSORY_MESSAGE = "/v1/project/accessory/message"  # push only
 # Process-event actions (Studio's start / ready / pause / resume / cancel /
 # finish) that are Job events; pause and resume come from the status.
 _M2_PROCESS_EVENTS: dict[str, str] = {
@@ -188,6 +190,11 @@ class M2WSV2Protocol(WSV2Protocol):
     # config-blob cadence.
     _INKJET_POLL_EVERY = 6
 
+    _LATEST_STATE_FIELDS = WSV2Protocol._LATEST_STATE_FIELDS + (
+        "laser_head_temperature", "enclosure_temperature",
+        "riser_connected", "riser_door_open", "riser_baseplate",
+    )
+
     def __init__(self, host: str, port: int | None = None) -> None:
         # Match base signature (port has a default in the base).
         if port is None:
@@ -199,6 +206,9 @@ class M2WSV2Protocol(WSV2Protocol):
         # with the time they reported before
         self._awaiting_job_time = False
         self._job_time_before: int | None = None
+        # (accessory id, M-code report) from the accessory message pushes,
+        # until the coordinator applies them
+        self.pending_accessory_messages: list[tuple[int, str]] = []
 
     # --- Status (overrides base _poll_runtime_status) ----------------------
 
@@ -297,9 +307,7 @@ class M2WSV2Protocol(WSV2Protocol):
         total = _to_int(stats.get("totalTime"))
         if total is not None:
             state.working_seconds = total
-            state.tool_runtime_seconds = total
             self._latest["working_seconds"] = total
-            self._latest["tool_runtime_seconds"] = total
         standby = _to_int(stats.get("standbyTime"))
         if standby is not None:
             state.standby_seconds = standby
@@ -308,6 +316,67 @@ class M2WSV2Protocol(WSV2Protocol):
         if count is not None:
             state.session_count = count
             self._latest["session_count"] = count
+
+    def _apply_m2_laser_head(self, head: Any) -> None:
+        """The fitted head: ``{type: "LASER_BLUE_20W", workTime: <s>, …}``."""
+        if not isinstance(head, dict):
+            return
+        head_type = head.get("type")
+        if isinstance(head_type, str) and head_type:
+            self._latest["print_tool_type"] = head_type
+        work_time = head.get("workTime")
+        if isinstance(work_time, int) and not isinstance(work_time, bool):
+            self._latest["tool_runtime_seconds"] = work_time
+
+    async def _poll_m2_laser_head(self) -> None:
+        try:
+            head = await self.request(M2_PATH_LASER_HEAD_INFO, "GET")
+        except Exception as err:
+            _LOGGER.debug("M2 %s failed: %s", M2_PATH_LASER_HEAD_INFO, err)
+            return
+        self._apply_m2_laser_head(head)
+
+    def _apply_m2_riser(self, pallet: Any) -> None:
+        """``{raiseKit_connected, raiseKit_door_state, raiseKit_pallet_state, …}``.
+
+        The door is closed and the baseplate in place while their state is
+        true. A push carries only the value that changed.
+        """
+        if not isinstance(pallet, dict):
+            return
+        connected = pallet.get("raiseKit_connected")
+        if isinstance(connected, bool):
+            self._latest["riser_connected"] = connected
+            if not connected:
+                self._latest["riser_door_open"] = None
+                self._latest["riser_baseplate"] = None
+                return
+        if not self._latest.get("riser_connected"):
+            return
+        door = pallet.get("raiseKit_door_state")
+        if isinstance(door, bool):
+            self._latest["riser_door_open"] = not door
+        baseplate = pallet.get("raiseKit_pallet_state")
+        if isinstance(baseplate, bool):
+            self._latest["riser_baseplate"] = baseplate
+
+    async def _poll_m2_temperatures(self) -> None:
+        """The head's ``{temp}`` and the enclosure's ``{topTemp, fanTemp}``, in °C.
+
+        ``fanTemp`` is -1.0 on an M2 with the 20 W blue laser.
+        """
+        for url, key, field in (
+            (M2_PATH_LASER_HEAD_TEMP, "temp", "laser_head_temperature"),
+            (M2_PATH_NTC_TEMP, "topTemp", "enclosure_temperature"),
+        ):
+            try:
+                reply = await self.request(url, "GET")
+            except Exception as err:
+                _LOGGER.debug("M2 %s failed: %s", url, err)
+                continue
+            value = reply.get(key) if isinstance(reply, dict) else None
+            if isinstance(value, (int, float)) and not isinstance(value, bool):
+                self._latest[field] = float(value)
 
     async def _poll_m2_smoke_fan(self, state: XtoolDeviceState) -> None:
         """Best-effort GET on the smoke-fan URL.
@@ -370,6 +439,12 @@ class M2WSV2Protocol(WSV2Protocol):
             elif isinstance(lid_state, str):
                 state.cover_open = lid_state == "on"
 
+        # The riser: its door has no push, so with every poll.
+        try:
+            self._apply_m2_riser(await self.request(M2_PATH_PERIPHERAL_PALLET, "GET"))
+        except Exception as err:
+            _LOGGER.debug("M2 %s failed: %s", M2_PATH_PERIPHERAL_PALLET, err)
+
         # 3. Coordinate — laser-head X/Y/Z position.
         try:
             coord = await self.request(M2_PATH_COORDINATE, "GET")
@@ -398,10 +473,12 @@ class M2WSV2Protocol(WSV2Protocol):
         # 5. Smoke-fan running state (every tick, defensive GET).
         await self._poll_m2_smoke_fan(state)
 
-        # 6/7. Configs + statistics — slow cadence; the statistics also
-        # right after a job, for its time.
+        # 6/7. Configs, head + statistics — slow cadence; the statistics
+        # also right after a job, for its time.
         if slow_tick:
             await self._poll_m2_configs()
+            await self._poll_m2_laser_head()
+            await self._poll_m2_temperatures()
         if slow_tick or self._awaiting_job_time:
             await self._poll_m2_statistics(state)
 
@@ -549,6 +626,17 @@ class M2WSV2Protocol(WSV2Protocol):
         if info.mac_address:
             self._latest["mac_address"] = info.mac_address
         return info
+
+    # --- Accessories --------------------------------------------------------
+
+    async def platform_accessories(self) -> list[dict[str, Any]]:
+        """The laser's accessory list: ``[{dev_id, status, common_status, version, …}]``.
+
+        ``status`` is true for the connected ones, Bluetooth and wired;
+        ``common_status`` is the accessory's last report.
+        """
+        reply = await self.request(M2_PATH_ACCESSORIES, "GET", timeout=10.0)
+        return [entry for entry in reply if isinstance(entry, dict)] if isinstance(reply, list) else []
 
     # --- Config writes ----------------------------------------------------
 
@@ -826,6 +914,26 @@ class M2WSV2Protocol(WSV2Protocol):
                     )
                     if fw_ver:
                         self._latest["firmware_version"] = str(fw_ver)
+            return
+
+        if url == M2_PATH_PERIPHERAL_PALLET:
+            self._apply_m2_riser(payload)
+            return
+
+        if url == M2_PATH_ACCESSORY_MESSAGE:
+            # {dev_id, message}: an accessory's own report, e.g. the Fire
+            # Safety Set 2's M9033 every few seconds
+            if (
+                isinstance(payload, dict)
+                and isinstance(payload.get("dev_id"), int)
+                and isinstance(payload.get("message"), str)
+            ):
+                self.pending_accessory_messages.append((payload["dev_id"], payload["message"]))
+            return
+
+        if url == M2_PATH_LASER_HEAD_INFO:
+            # HEAD_CHANGE: another head was fitted.
+            self._apply_m2_laser_head(payload)
             return
 
         if url == M2_PATH_WIFI_INFO:

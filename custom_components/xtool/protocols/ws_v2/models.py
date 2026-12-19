@@ -622,6 +622,8 @@ XTOOL_M2_WSV2 = XtoolDeviceModel(
     has_smoking_fan=True,
     has_cover_sensor=True,
     has_laser_head_position=True,
+    has_head_temperature=True,
+    has_riser=True,
     has_inkjet=True,
     has_beeper=True,
     has_flame_alarm=True,
@@ -637,6 +639,8 @@ XTOOL_M2_WSV2 = XtoolDeviceModel(
     # generic M9098 poll would 404 every tick — skip it entirely
     # by opting out of the F-family accessory poll.
     has_bt_accessories=False,
+    # Read from the list alone, with each accessory's last report.
+    has_listed_accessories=True,
     firmware_content_id="xTool-m2-firmware",
     firmware_machine_type="JS002",
     # Studio's xcs-extension manifest classifies M2 as

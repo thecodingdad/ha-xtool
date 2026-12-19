@@ -98,7 +98,7 @@ class WSV2Coordinator(XtoolCoordinator):
         pushes refresh entities instantly, mirroring how laser
         pushes already do post-v2.5.7).
         """
-        if self.model.has_platform_accessories:
+        if self.model.has_platform_accessories or self.model.has_listed_accessories:
             messages = self.protocol.pending_accessory_messages
             if messages:
                 self.protocol.pending_accessory_messages = []
@@ -224,7 +224,7 @@ class WSV2Coordinator(XtoolCoordinator):
         skipped and the accessory keeps its pure BT-tunneled
         wire surface.
         """
-        if self.model.has_platform_accessories:
+        if self.model.has_platform_accessories or self.model.has_listed_accessories:
             await self._poll_platform_accessories(state)
             self._drain_pending_accessory_pushes(state)
             return
@@ -284,11 +284,14 @@ class WSV2Coordinator(XtoolCoordinator):
                     )
 
     async def _poll_platform_accessories(self, state: XtoolDeviceState) -> None:
-        """Accessories the laser lists itself (X1), read by accessory id.
+        """Accessories the laser lists itself (X1, M2), read by accessory id.
 
         Studio's platform 2.0 path: the connected entries of
         ``/v1/platform/accessories/list``, then each one's info M-code
-        through ``/v1/platform/accessories/control``.
+        through ``/v1/platform/accessories/control`` (X1). With
+        ``has_listed_accessories`` (M2) the info is the entry's
+        ``common_status``, the accessory's last report, and nothing is
+        passed to the accessory.
         """
         from ..accessories import ACCESSORY_DEFINITIONS
 
@@ -314,7 +317,11 @@ class WSV2Coordinator(XtoolCoordinator):
             if version:
                 fields["version"] = version
             reply = None
-            if definition.info_mcode:
+            if self.model.has_listed_accessories:
+                head, _, report = str(entry.get("common_status") or "").strip().partition(" ")
+                if head == definition.info_mcode:
+                    reply = report.strip() or None
+            elif definition.info_mcode:
                 try:
                     reply = await self.protocol.accessory_command(
                         definition.platform_id, definition.info_mcode,
@@ -338,6 +345,7 @@ class WSV2Coordinator(XtoolCoordinator):
             found[f"{definition.type_id}:{sn}"] = AccessoryState(
                 type_id=definition.type_id, sn=sn, fields=fields,
                 last_seen=now, via_platform=True,
+                listed_only=self.model.has_listed_accessories,
             )
         state.connected_accessories = found
 
