@@ -317,14 +317,31 @@ _LOGGER = logging.getLogger(__name__)
 
 # M9039 (AP2 air cleaner) format:
 #   M9039 [A|C]<speed> ... H<%> I<%> J<%> K<%> L<%> ... D<n> S<n>
-# Where A1-A4 = running with speed n, C0/Cn = off. H/I/J/K/L are filter
-# life percentages (pre / medium / activated carbon / dense carbon / hepa).
-_M9039_SPEED_RE = re.compile(r"(?:^|\s)([AC])(\d+)")
+# Where A1-A4 = running with speed n, A0 = off, C-1 = auto, C0/Cn = auto idle/running.
+# H/I/J/K/L are filter life percentages (pre / medium / activated carbon / dense carbon / hepa).
+_M9039_SPEED_RE = re.compile(r"(?:^|\s)([AC])(-?\d+)")
 _M9039_FILTERS_RE = re.compile(
     r"H(\d+).*?I(\d+).*?J(\d+).*?K(\d+).*?L(\d+)"
 )
 _M9039_D_RE = re.compile(r"(?:^|\s)D(\d+)")
 _M9039_S_RE = re.compile(r"(?:^|\s)S(\d+)")
+
+_AP2_F0F7_HEADER = bytes([0x45, 0x73, 0x60, 0x01, 0x00])
+
+
+def _encode_ap2_frame(command: str) -> bytes:
+    """Wrap an M9039 command in the S1's F0F7 binary WebSocket frame."""
+    payload = (command.rstrip("\n") + "\n").encode("ascii")
+    body = _AP2_F0F7_HEADER + payload
+    checksum = sum(body) & 0x7F
+    return bytes([0xF0]) + body + bytes([checksum, 0xF7])
+
+
+def _decode_ap2_frame(data: bytes) -> str | None:
+    """Unwrap an F0F7 binary WebSocket frame into its ASCII M-code payload."""
+    if len(data) > 8 and data[0] == 0xF0 and data[-1] == 0xF7:
+        return data[6:-2].decode("ascii", errors="ignore").strip()
+    return None
 
 
 def _parse_m9039(body: str) -> dict[str, Any]:
@@ -333,8 +350,8 @@ def _parse_m9039(body: str) -> dict[str, Any]:
     speed_match = _M9039_SPEED_RE.search(body)
     if speed_match:
         prefix, num = speed_match.group(1), int(speed_match.group(2))
-        out["purifier_speed"] = 0 if prefix == "C" else num
-        out["purifier_on"] = prefix == "A"
+        out["purifier_speed"] = 0 if (prefix == "C" and num <= 0) else num
+        out["purifier_on"] = (prefix == "A" and num > 0) or (prefix == "C" and num > 0)
     filters = _M9039_FILTERS_RE.search(body)
     if filters:
         out["filter_pre"] = int(filters.group(1))
@@ -484,16 +501,6 @@ class S1Protocol(XtoolProtocol):
             )
             self._xcs_mode = True
 
-    # No ``passthrough`` helper on S1: the firmware doesn't expose
-    # a F0F7 tunnel via ``/passthrough`` (confirmed by probe — the
-    # HTTP route returns ``404 This URI does not exist``). All
-    # accessory M-codes that S1's main MCU actually understands
-    # (``M9039`` / ``M9064`` / ``M9098`` …) go raw over the
-    # M-code WS via :meth:`send_command`; the accessory framework's
-    # ``_passthrough_write`` falls back to that path when no
-    # ``passthrough`` / ``parts_control`` attribute exists on the
-    # protocol.
-
     async def send_command(self, command: str, timeout: float = 5.0) -> str:
         """Send a G-code command and return the matching response.
 
@@ -530,7 +537,10 @@ class S1Protocol(XtoolProtocol):
             cmd_prefix = command.split()[0]
 
             try:
-                await self._ws.send_str(command + "\n")
+                if cmd_prefix == CMD_AIRFLOW_PURIFIER:
+                    await self._ws.send_bytes(_encode_ap2_frame(command))
+                else:
+                    await self._ws.send_str(command + "\n")
             except Exception:
                 self._track_kick()
                 await self.disconnect()
@@ -562,6 +572,13 @@ class S1Protocol(XtoolProtocol):
                         _LOGGER.debug("WS %s -> %s", command, response)
                         return response
                     self._handle_push_frame(response)
+                elif msg.type == aiohttp.WSMsgType.BINARY:
+                    response = _decode_ap2_frame(msg.data)
+                    if response:
+                        if response.startswith(cmd_prefix):
+                            _LOGGER.debug("WS BIN %s -> %s", command, response)
+                            return response
+                        self._handle_push_frame(response)
 
     async def _send_command_http(self, command: str, timeout: float = 5.0) -> str:
         """Send a command via HTTP POST /cmd fallback.
