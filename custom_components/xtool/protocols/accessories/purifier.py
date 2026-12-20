@@ -174,9 +174,12 @@ PURIFIER_ENTITIES = (
                         field="purifier_sensor_s",
                         icon="mdi:gauge",
                         entity_category="diagnostic"),
-    AccessoryEntitySpec("select", "gear_select", field="gear",
-                        icon="mdi:fan", options=("0", "1", "2", "3"),
-                        write_mcode=lambda gear: f"{MCODE_PURIFIER_SET_GEAR} {gear}"),
+    AccessoryEntitySpec(
+        "select", "gear_select", field="gear",
+        icon="mdi:fan", options=("0", "1", "2", "3", "4", "auto"),
+        write_mcode=lambda gear: f"{MCODE_PURIFIER_SET_GEAR} "
+        f"{'C-1' if str(gear) == 'auto' else f'A{gear}'}",
+    ),
     AccessoryEntitySpec("button", "reset_filter",
                         icon="mdi:filter-remove",
                         write_mcode=f"{MCODE_PURIFIER_RESET_FILTER} 0"),
