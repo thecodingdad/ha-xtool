@@ -93,8 +93,10 @@ XTOOL_P2 = XtoolDeviceModel(
 XTOOL_P2S = XtoolDeviceModel(
     model_id="P2S",
     name="xTool P2S",
-    protocol_class=RestProtocol,
-    coordinator_class=RestCoordinator,
+    # The P2's API and push channel: Studio's P2S extension reads the same
+    # endpoints, and a P2S (firmware 40.22.009) answers every P2 read
+    protocol_class=P2Protocol,
+    coordinator_class=P2Coordinator,
     has_beeper=True,
     has_flame_alarm=True,
     has_move_stop=True,
@@ -111,11 +113,20 @@ XTOOL_P2S = XtoolDeviceModel(
     has_laser_head_position=True,
     has_mode_switch=True,
     has_fill_light=True,
-    has_uv_fire=True,
+    # No has_uv_fire: the P2 path does not read /peripheral/uv_fire_sensor
+    # (Studio's P2S extension neither; a P2S answers null). Flames arrive
+    # as FIRE_RECOGNITION pushes and alarms, as on the P2
     has_gyro=True,
     has_water_cooling=True,  # 55W CO2 glass tube — water tank + antifreeze
     has_runtime_stats=True,
     has_button_event=True,
+    camera_names=("overview", "closeup"),
+    # Studio's P2S extension uses the P2's straightened image sizes and scales
+    camera_calibrations=(
+        ("overview", "global_calib.json", 4.0, (610.0, 305.0)),
+        ("closeup", "local_calib.json", 20.0, (140.0, 100.0)),
+    ),
+    camera_crop_from_origin=("overview",),
     firmware_content_id="xTool-p2s-firmware",
     firmware_machine_type="MXP",
 )

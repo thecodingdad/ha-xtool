@@ -2429,6 +2429,16 @@ current `MODE_CHANGE` at once.
 active alarms (`{module, type, info, level}`); `cpuTemp` is the CPU
 temperature. `/processing/progress` is `{time, total, value}`.
 
+**P2S on V1 firmware.** A P2S (`machineType` `P2S`, firmware 40.22.009,
+measured 2026-12-24) answers every read above with the same replies, and
+Studio's P2S extension uses the P2's push channel and camera sizes. It
+also reports `WATER_TMP` / `VALUE_WARNNING` / `LOW` (level `warnning`)
+when the coolant falls below about 10 °C, which Studio's error table
+has no entry for. While a warning lasts its push repeats about every
+second. It stays in `curAlarmInfo.alarm` (and `alarmInfo.alarm`) after
+the water is warm again (still listed at 10.9 °C); the laser's own log
+shows the warning stop above about 10 °C.
+
 **Settings** are `POST /config/get` and `/config/set` with
 `{"alias": "config", "type": "user", "kv": ...}` (a list of keys to read, an
 object to write). A settings change, made by Studio or anyone else, is not

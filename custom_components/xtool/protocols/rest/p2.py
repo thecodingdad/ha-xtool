@@ -126,9 +126,14 @@ P2_ERRORS: tuple[tuple[str, str, str, str], ...] = (
     ("Qx_x_2", "SHORT_CIRCUIT_PROTECT.GND_SHORT_CIRCUTE.", "Device casing short-circuited with the circuit board", "short_circuit"),
     ("Qx_x_3", "FIRE_RECOGNITION.FIND_EXCEPTION.", "Flame detected", "fire"),
 )
-_ERRORS_BY_KEY: dict[str, tuple[str, str, str]] = {
+# Warnings a P2S (firmware 40.22.009) reports that Studio's table has no
+# entry for, so no code; titled like the table's matching TMP_LOW entry
+P2_UNCODED_WARNINGS: tuple[tuple[str, str, str], ...] = (
+    ("WATER_TMP.VALUE_WARNNING.LOW", "Water tank temperature too low", "water_cooling"),
+)
+_ERRORS_BY_KEY: dict[str, tuple[str | None, str, str]] = {
     key: (code, title, kind) for code, key, title, kind in P2_ERRORS
-}
+} | {key: (None, title, kind) for key, title, kind in P2_UNCODED_WARNINGS}
 # The Error event types the P2 reports
 P2_ERROR_EVENT_TYPES: tuple[str, ...] = tuple(
     dict.fromkeys(kind for _, _, _, kind in P2_ERRORS if kind != "fire")

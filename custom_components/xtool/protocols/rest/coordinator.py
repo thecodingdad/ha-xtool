@@ -328,9 +328,14 @@ class P2Coordinator(RestCoordinator):
         self.async_update_listeners()
 
     def _emit_push_events(self) -> None:
+        active = {_alarm_key(a) for a in self.data.active_alarms} if self.data else set()
         for kind, event_type, attributes in self.protocol.take_push_events():
-            if kind == "error" and attributes.get("code"):
-                self._announced.add(attributes["code"])
+            if kind == "error":
+                # A P2S repeats an alarm's push every second while it lasts
+                key = _alarm_key(attributes)
+                if key in self._announced or key in active:
+                    continue
+                self._announced.add(key)
             self._emit_event(kind, event_type, attributes)
 
     async def _async_update_data(self) -> XtoolDeviceState:
@@ -345,14 +350,10 @@ class P2Coordinator(RestCoordinator):
         self, prev: list[dict[str, Any]], new: list[dict[str, Any]],
     ) -> None:
         """Events for alarms that appeared since the last poll (and were not pushed)."""
-
-        def key(alarm: dict[str, Any]) -> str:
-            return str(alarm.get("code") or alarm.get("message") or "")
-
-        before = {key(a) for a in prev}
-        now = {key(a) for a in new}
+        before = {_alarm_key(a) for a in prev}
+        now = {_alarm_key(a) for a in new}
         for alarm in new:
-            if key(alarm) in before or key(alarm) in self._announced:
+            if _alarm_key(alarm) in before or _alarm_key(alarm) in self._announced:
                 continue
             if alarm.get("event_type") == "fire":
                 self._emit_event("fire_warning", "triggered", {"level": alarm.get("level")})
@@ -412,6 +413,11 @@ class P2Coordinator(RestCoordinator):
     def build_events(self) -> list["EventEntity"]:
         from .entities import build_p2_events
         return build_p2_events(self)
+
+
+def _alarm_key(alarm: dict[str, Any]) -> str:
+    """One alarm, by Studio's code or, for an alarm without one, its message."""
+    return str(alarm.get("code") or alarm.get("message") or "")
 
 
 def _arp_mac(host: str) -> str:
