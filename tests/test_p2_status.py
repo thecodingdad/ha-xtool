@@ -169,6 +169,17 @@ def test_an_error_push_is_an_error_event() -> None:
     ]
 
 
+def test_an_uncoded_warning_is_an_alarm() -> None:
+    """The P2S's coolant warning, absent from Studio's table, is still an alarm."""
+    from custom_components.xtool.protocols.rest.p2 import describe_alarm
+
+    warning = {"info": "LOW", "level": "warnning", "module": "WATER_TMP", "type": "VALUE_WARNNING"}
+    assert describe_alarm(warning) == {
+        "code": None, "message": "Water tank temperature too low",
+        "level": "warnning", "event_type": "water_cooling",
+    }
+
+
 @pytest.fixture
 def coordinator(hass: HomeAssistant, config_entry: MockConfigEntry):
     from custom_components.xtool.protocols.rest import XTOOL_P2
@@ -195,6 +206,22 @@ def test_new_alarms_are_events_once(coordinator) -> None:
     coordinator._announced.add("Qx08_0")
     coordinator._emit_alarm_changes([], [pump])
     assert coordinator.sent == []
+
+
+def test_a_repeated_alarm_push_is_one_event(coordinator) -> None:
+    """A P2S repeats an alarm's push every second; it is one event until it clears."""
+    low = {"code": None, "message": "Water tank temperature too low", "level": "warnning"}
+    coordinator.protocol.take_push_events.return_value = [("error", "water_cooling", low)] * 2
+    coordinator._emit_push_events()
+    coordinator._emit_push_events()
+    assert coordinator.sent == [("error", "water_cooling", low)]
+    # The poll that lists it sends nothing more; once cleared it can be sent again
+    active = [{**low, "event_type": "water_cooling"}]
+    coordinator._emit_alarm_changes([], active)
+    coordinator._emit_alarm_changes(active, [])
+    coordinator.sent.clear()
+    coordinator._emit_push_events()
+    assert coordinator.sent == [("error", "water_cooling", low)]
 
 
 def test_p2_entities(coordinator) -> None:
