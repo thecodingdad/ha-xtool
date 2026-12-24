@@ -39,6 +39,9 @@ Whether a laser runs V1 or V2 firmware is detected automatically. O1 Omni (DT002
 
 **C1 (DQ003).** The cutting plotter is not found by the network search: add it with **Enter IP address manually**. It pairs with a press of its button, like the newer V2 lasers (it waits about 15 seconds, so start the setup standing at the C1). It shows its status, lid, material loaded, the job's progress, the ink levels of the print head, the tools in slots A and B, job count and times, Wi-Fi signal, and an alarm with the error code; its button (short press, double click, held for 3 seconds) and its jobs (started, paused, resumed, cancelled, finished, failed) are events. A job can be paused, resumed and cancelled, and the settings Studio offers are there too: automatic feed, the print head care before and after printing and on a schedule, and the scan precision (300 or 600 DPI). New firmware is reported, but installed from xTool Studio. Checked on a C1 with firmware V0.11.2; the job buttons and job events follow Studio but have not run during a job yet.
 
+**P2S on V1 firmware.** Runs as a P2: it answers the P2's requests and pushes, so it has the P2's entities, its Alarm (each alarm with Studio's message) and Error event, and its cameras with the P2's calibration (Studio uses the same camera sizes for both). It also reports a coolant warning Studio's error table has no code for: the Alarm shows "Water tank temperature too low" (code empty) and the Error event fires `water_cooling`. The laser keeps listing it until it is restarted, even after the water warms up. Checked on a P2S with firmware 40.22.009.2020.01.ht5.
+The P2S now has the P2's entities instead of the generic ones. Those the P2 does not have are no longer provided: Home Assistant lists them as such, and they can be deleted. Among them are the UV fire alarm (a P2S does not report it), water line, gyro, sleep timeouts, purifier and filter checks, Reboot and Time sync. Drawer open and Fill light become Baseplate and Fill light 1-3.
+
 **X1 (JS001).** Pairs with a button press (see [Pairing](#pairing-newer-v2-firmware)): the X1 waits only about 15 seconds for it, so start the setup standing at the laser. Checked on an X1 with firmware 40.140.003.01.ht18; job events and the job buttons follow Studio but have not run during a job yet. The X1 shows a connected SafetyPro AP2 and Fire Safety Set 2 as their own devices: the AP2 with its filters, Air cleaner running and a Purifier level select (Off, 1-4 or Auto, as Studio sets it; Auto lets it follow the laser), the Fire Safety Set 2 read only. A fire alarm of the X1 fires the Fire warning event. With **Enable firmware updates** on, new firmware for the X1 and for its AP2 and Fire Safety Set 2 is installed as Studio installs it (the X1 restarts to install its own; the update finishes once it is back and idle). Checked on an X1: 40.140.003.01.ht18 to 40.140.003.21 (a 350 MB package) took about 6 minutes from Home Assistant. Accessory firmware has not been installed yet: none newer has been released for the AP2 or the Fire Safety Set 2.
 
 ## Installation
@@ -87,7 +90,7 @@ xTool Studio or the xTool app can pair with the device while Home Assistant is c
 | Polling interval | How often the laser is read, in seconds (default 5) |
 | Enable firmware updates | Off by default: the update entity only reports new firmware. On: it can install it |
 | Firmware-update check interval | How often xTool's cloud is asked for new firmware (default 6 h) |
-| Overlay colors | **P2.** The colors of the camera overlays |
+| Overlay colors | **P2, P2S.** The colors of the camera overlays |
 | AP2 air cleaner | **S1.** Adds the AP2 air-cleaner entities. Leave off without an AP2 |
 | AP2 air-cleaner polling interval | **S1.** Default 30 s |
 | Lifetime-stats polling interval | **S1.** Working time, session count, standby time, tool runtime. Default 300 s |
@@ -120,8 +123,8 @@ Only the entities the model and its connected accessories support are created.
 | Ink level cyan / magenta / yellow / black | **M2.** Remaining ink |
 | *&lt;cartridge&gt;* ink / Moisturizing fluid 1 / 2 | **O1 Omni.** Remaining % per cartridge and tank. Added once the printer reports the slot, also when it was asleep at start-up or a cartridge goes into an empty slot |
 | Print head 1 / 2 temperature / Job name / Job progress / Job time remaining / Queued jobs | **O1 Omni** |
-| Task progress | **M1, P2.** Percent of the running job |
-| CPU temperature | **M1, P2.** Diagnostic, off until turned on |
+| Task progress | **M1, P2, P2S.** Percent of the running job |
+| CPU temperature | **M1, P2, P2S.** Diagnostic, off until turned on |
 | Active alarms | **O1 Omni.** Number of alarms; the `alarms` attribute lists them as in xTool Studio |
 | UV lamp runtime / Air purifier runtime | **O1 Omni.** Lifetime totals |
 | Ambient temperature / humidity | **Apparel Printer, O1 Omni** |
@@ -274,7 +277,7 @@ On a laser with several cameras, each camera and its settings have their own dev
 |---|---|
 | Camera | Workspace camera of single-camera models (e.g. F1 Ultra V2) |
 | Main camera / Deep camera | **F2 family, MetalFab.** Workspace and close-up camera. On the **F2 Ultra UV** the main camera is straightened with the laser's calibration and the deep camera turned upright (see Perspective) |
-| Overview camera / Close camera | **P family, V1 firmware dual-camera models.** On the **P2** straightened, with crop presets and overlays, see [P2 cameras](#p2-cameras) |
+| Overview camera / Close camera | **P family, V1 firmware dual-camera models.** On the **P2** and **P2S** straightened, with crop presets and overlays, see [P2 cameras](#p2-cameras) |
 | Global / Local / Side camera | **M2** (**X1**: Global and Local, the two cameras Studio takes photos with; the Local camera's photos are turned upright, its live video stays on its side, as the laser sends it) |
 | Flame record | Photo of the last flame alarm |
 | Calibration (image) | **F2 Ultra UV** (diagnostic): the main camera photo with Studio's calibration grid |
@@ -294,7 +297,7 @@ The P2's cameras are straightened with its own calibration. Each has Crop preset
 | Measure distance | IR distance measurement |
 | Sync blade | **M1 Ultra.** Turns the multi-function carriage so it identifies its blade (shown in Blade); refused until the axes are homed. Only while the multi-function carriage is fitted |
 | Autofocus | **F2 Ultra UV.** As Studio's Autofocus; Focus height shows the result |
-| Wake | **P2.** Wakes a sleeping P2 so its cameras take photos again |
+| Wake | **P2, P2S.** Wakes a sleeping P2 so its cameras take photos again |
 | Reconnect Bluetooth accessories | **X1.** Available while a paired Bluetooth accessory (the SafetyPro AP2) is not connected. Searches for it for up to 2 minutes and connects it, as Studio's accessory window does. An AP2 that lost its pairing shows up only in pairing mode: hold its power button for 5 seconds until the Bluetooth light blinks |
 | Reboot / Sync time / Quit LightBurn | Restart, set the laser's clock, leave LightBurn standby |
 | Release material | **X1.** The conveyor feeder lets go of the material, as Studio's button. Only with a feeder fitted and the laser idle |
