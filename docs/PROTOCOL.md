@@ -1578,7 +1578,7 @@ Used in `/v1/device/runtime-infos.curMode.mode` and the
 | `P_UPGRADE` | Firmware upgrade in progress |
 | `P_ERROR` | Error state |
 | `P_EMERGENCY_STOP` | Emergency-stop button pressed (paired with the `/emergency/status EMERGENCY_STOP VOLTAGE_TRIGGER` push; cleared by `/emergency/status … RESUME`). |
-| `Work` | A job (P3), its phase in `subMode`: `workReady` loaded, `working` processing, `workPause` paused (Studio's P3 reads `<mode>.<subMode>`). |
+| `Work` | A job (P3), its phase in `subMode`: `workReady` loaded, `working` processing, `workPause` paused (Studio's P3 reads `<mode>.<subMode>`). Not P3-only: F1 Ultra conveyor/batch jobs report `Work`/`working` mid-run (verified fw 40.52.018). |
 | `P_INIT` | Starting up (P3) |
 | `P_SECURE_CONFIRM` | Waiting for the pairing button (P3; the X1's `SecureConfirm`) |
 | `P_BOTTOM_BED_LEVELING` | Levelling the bottom bed (P3) |
@@ -1644,12 +1644,13 @@ device model exposes the peripheral):
 | `water_pump` / `water_line` | Water-loop pump + flow OK. Returns `code 10: device not support` on models without water cooling. |
 | `water_tmp` / `water_flow` | Water-loop temperature + flow. Same `code 10` on dry-laser models. |
 | `gyro` | Accelerometer X/Y/Z (also `acc_xyz`, `pitch`, `roll`, `yaw`). |
-| `laser_head` | Laser-head position X/Y/Z. **Requires `data:{action:"get_coord"}`** — plain GET returns `code 1: failed`. |
+| `laser_head` | Laser-head position X/Y/Z. **Requires `data:{action:"get_coord"}`** — plain GET returns `code 1: failed`. **Not present on F1 Ultra** — `type=laser_head` returns `-1 invalid type` (verified fw 40.52.018); the focus Z surface is the separate `/v1/laser-head/focus/control` route. |
 | `ir_measure_distance` | Last distance reading. |
 | `digital_screen` | Display brightness. |
 | `fill_light` | Fill-light brightness (A/B channels, 0-255 native scale — V2 firmware does *not* normalise to 0-100). F1 Ultra firmware 40.52.018 reads `[{idx: 1, value}]` and is set with `PUT {action:"set_bri", idx:0, value}` (`idx` 0, though the read reports 1); Studio's F1 Ultra and F1 Ultra V2 bundles keep the brightness in the `fillLightBrightness` config and send `set_bri` with it. That firmware answers a config write of `fillLightBrightFront` with `code 1: failed`. |
 | `ir_led` | IR-LED state. **Requires `data:{index:"global"}`** to read — plain GET returns `code 1: failed`. |
 | `ext_purifier` | External-purifier speed + on/off. |
+| `emergency_stop` | Physical e-stop latch: `{"state":"on"}` while the button is held (verified on F1 Ultra fw 40.52.018). Useful because an e-stop also drops `curMode` to `P_IDLE` — indistinguishable from a resting machine, so the latch GET is the reliable signal. |
 
 Action paths:
 
@@ -1672,15 +1673,15 @@ Action paths:
 | `/v1/platform/camera/snap` | `POST` | `{name:"<camera>"}` | — | `/v1/platform/*` equivalent of `/v1/camera/snap`. |
 | `/v1/laser-head/control` | `PUT` | — | `{action, …}` | Laser-head verbs (move, jog, calibrate). |
 | `/v1/laser-head/parameter` | `GET` / `PUT` | — | `{…}` on PUT (long timeout — `600s`) | Laser-head-wide tuning parameters (power curve, focus offsets, …). |
-| `/v1/laser-head/focus/control` | `POST` | — | `{action:"start" \| "stop" \| "goTo" \| "auto_start" \| "auto_stop", autoHome?, stopFirst?, Z?}` | Autofocus run or explicit Z move. Studio's z-axis-homing button sends `{action:"goTo", autoHome:1, stopFirst:1, Z:0}` to home the Z axis on F2 Ultra UV. **POST only** — PUT returns code 404 on F2 family V2 firmware. |
+| `/v1/laser-head/focus/control` | `POST` | — | `{action:"start" \| "stop" \| "goTo" \| "auto_start" \| "auto_stop" \| "coord", autoHome?, stopFirst?, Z?}` | Autofocus run or explicit Z move. Studio's z-axis-homing button sends `{action:"goTo", autoHome:1, stopFirst:1, Z:0}` to home the Z axis on F2 Ultra UV. `{action:"coord"}` queries the current focus Z, returning `{"value":<mm>}` (verified on F1 Ultra fw 40.52.018). **POST only** — PUT returns code 404 on F2 family V2 firmware. |
 | `/v1/laser-head/focus/parameter` | `GET` / `PUT` | — | `{…}` on PUT | Autofocus configuration (search range, step size, dwell). |
 | `/v1/motion_control/paramter` | `GET` / `PUT` | — | `{…}` on PUT | Motion-controller-wide tuning (acceleration, max speed). **Note**: the spelling `paramter` is firmware-canonical (typo in the route table — verified across GS003/GS005/GS006/GS007/HJ003). |
 | `/v1/extender/control` | `POST` | — | `{action, …}` | Extender-attachment control (conveyor / rotary table). Paired with the `/conveyor/alarm` push. |
 | `/v1/processing/state` | `PUT` | `{action: "start" \| "pause" \| "stop"}` | — | Job control: `start` (also used for resume), `pause`, `stop` (also used for cancel). |
-| `/v1/processing/progress` | `GET` | — | — | Current job progress (`{progress, workingTime, totalTime}` — `workingTime` increments live during a run). |
+| `/v1/processing/progress` | `GET` | — | — | Current job progress (`{progress, workingTime, totalTime}` — `workingTime` increments live during a run). F1 Ultra conveyor/batch jobs report a different shape: `{time, total, value}` — `total` is fixed `100` and `value` rides `0` through the burn then jumps `99 -> 100` at completion, leading `curMode`'s `done` flip by seconds (verified fw 40.52.018). |
 | `/v1/processing/worktime` | `GET` | — | — | Per-job work-time stats. Surface not fully audited; appears to return cumulative durations rather than a live remaining-time estimate. |
 | `/v1/processing/type` | `GET` | — | — | Job-type discriminator (`engrave`, `cut`, `score`, …). |
-| `/v1/processing/batch` | `GET` / `PUT` | — | `{…}` on PUT | Batch-production mode (run the same job N times). Paired with `/batch/status` push. |
+| `/v1/processing/batch` | `GET` / `PUT` | — | `{}` on PUT — `action` is a **URL query param**, not a body field | Batch-production mode: `?action=start` / `?action=exit` on PUT, GET returns `{"status": bool}`; `enter`/`stop`/`off` are rejected (code 1). Conveyor batch mode is what makes `U_AXIS_MOVE_FINISHED` a true completion signal — outside it the push fires on queue-acceptance (verified on F1 Ultra, fw 40.52.018). |
 | `/v1/processing/frame/replace` | `PUT` | — | `{fileType:"txt", loopPrint, gcodeType, uMoveSpeed}` | Swap the framing rectangle mid-job (Studio's "adjust framing" flow). |
 | `/v1/processing/upload/config` | `PUT` | — | `{fileType:"txt", autoStart:0, taskId?}` | Apply a job-config blob to the device (separate from the file-stream payload). |
 | `/v1/processing/powerResume` | `GET` / `PUT` | `action=query` (GET), `action=start \| cancel` (PUT) | — | Power-loss recovery — query whether a job stopped by a power cut can continue, then continue or discard it. Some firmware answers but never reports a job; see [Endpoints that answer but do not work](#endpoints-that-answer-but-do-not-work). |
@@ -1719,7 +1720,7 @@ emits these push frames (all without `transactionId`):
 | `/weld/alarm` | `WELD_DEVICE` | MetalFab welding accessory: `type:"AIR_PRESSURE"` (`info` is bar × 100), `"CONNECT"` (`info` = laser power in W), `"DISCONNECT"`. |
 | `/button/status` | `BUTTON` | Physical-button event from the device's front panel. Observed `type` strings: `SHORT_PRESS`, `LONG_PRESS`, `DOUBLE_PRESS`. **Watch out** — HJ003 and the F2 family (GS006 / GS007 / GS009) firmware emit `SHOERT_PRESS` (sic) for short presses; consumers should normalise the typo. |
 | `/fire/alarm` | `FIRE_RECOGNITION` | Vision-based flame detection (separate from the e-stop / `state.alarm_present` polled field). Use as the canonical trigger for a fire-warning event. |
-| `/batch/status` | `BATCH_PRODUCTION` | Progress / state changes in `/v1/processing/batch` runs. |
+| `/batch/status` | `BATCH_PRODUCTION` | Progress / state changes in `/v1/processing/batch` runs. `U_AXIS_MOVE_FINISHED` is a true move-completion only **under batch mode** — outside it the same push fires on queue-acceptance, long before the belt stops (verified on F1 Ultra fw 40.52.018: `+120 mm @ 2400` -> FINISHED at 3.15 s under batch mode). |
 | `/conveyor/alarm` | `CONVEYOR` | Extender / conveyor attachment errors. |
 | `/display/status` | `DISPLAY` | Front-panel display events (brightness change, wake / sleep). |
 | `/bluetooth_dongle/alarm` | `BLUETOOTH_DONGLE` | BT-dongle errors (disconnect / pairing failure). |
